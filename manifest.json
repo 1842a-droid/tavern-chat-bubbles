@@ -1,0 +1,19 @@
+{
+  "display_name": "聊天气泡",
+  "description": "私聊、群聊与跑团聊天美化，支持同层显示、角色头像、气泡主题和表情包。",
+  "loading_order": 121,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "author": "1842a-droid",
+  "version": "1.11.0",
+  "homePage": "https://github.com/1842a-droid/tavern-chat-bubbles",
+  "auto_update": false,
+  "hooks": {
+    "activate": "activate",
+    "enable": "activate",
+    "disable": "deactivate",
+    "delete": "deactivate",
+    "clean": "deactivate"
+  }
+}
