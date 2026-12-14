@@ -3299,29 +3299,27 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   }
 
   let bubbleTextLimit=defaultBubbleTextLimit;
+  const bubbleTailAllowance=5;
   const bubbleGraphemes = typeof Intl.Segmenter==='function' ? new Intl.Segmenter('zh', {granularity:'grapheme'}) : null;
   function splitBubbleText(text) {
-    if(!bubbleTextLimit || text.length<=bubbleTextLimit)return [text];
+    const splitThreshold=bubbleTextLimit+bubbleTailAllowance;
+    if(!bubbleTextLimit || text.length<=splitThreshold)return [text];
     const characters = bubbleGraphemes ? [...bubbleGraphemes.segment(text)].map(item=>item.segment) : [...text];
     const parts=[];
-    const minPart=Math.max(4,Math.ceil(bubbleTextLimit/3));
     let start=0;
-    while(characters.length-start>bubbleTextLimit) {
+    // Keep a short overflow in the same message, including its punctuation.
+    while(characters.length-start>splitThreshold) {
       const end=start+bubbleTextLimit;
-      // If filling this bubble would leave a tiny tail, share the remaining
-      // text between the last two bubbles, preferring a nearby sentence end.
-      const target=characters.length-end<=minPart ? Math.ceil((start+characters.length)/2) : end;
-      const last=Math.min(end,characters.length-minPart);
-      let cut=target,best=Infinity,afterSentence=false;
-      for(let at=start+1;at<=last;at++) {
+      let cut=end,best=Infinity,afterSentence=false;
+      for(let at=start+1;at<=end;at++) {
         const prev=characters[at-1],next=characters[at];
         if(!/[」』”’）】》]/u.test(prev)){
           afterSentence=/[。！？!?；;\n…]/u.test(prev) || (prev==='.' && /\s/u.test(next));
         }
-        if(at-start<minPart || /[，,、：:（「『“‘【《]/u.test(prev) ||
+        if(at-start<=bubbleTailAllowance || /[，,、：:（「『“‘【《]/u.test(prev) ||
           /[，,、：:。.!?！？；;…」』”’）】》]/u.test(next))continue;
         const priority=afterSentence ? 0 : /\s/u.test(prev) ? 1 : 2;
-        const score=priority*bubbleTextLimit+Math.abs(at-target);
+        const score=priority*bubbleTextLimit+(end-at);
         if(score<best){best=score;cut=at;}
       }
       parts.push(characters.slice(start,cut).join(''));
@@ -3739,13 +3737,13 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         appearance.layout.textLimit=count;
         saveProfile(scope,{appearance});
         scheduleFrameScan(0);
-        setStatus(layoutStatus,count?'每条气泡最多显示 '+count+' 字。':'已关闭按字数拆分。');
+        setStatus(layoutStatus,count?'已设为 '+count+' 字，'+(count+bubbleTailAllowance)+' 字以内仍显示为一条。':'已关闭按字数拆分。');
       });
       textLimit.addEventListener('keydown',event=>{
         if(event.key==='Enter'){event.preventDefault();saveCount(event);}
       });
       countRow.append(title('每条气泡字数上限',textLimit),button('保存上限',saveCount));
-      streamBox.append(nameToggle,countRow,element('p','susu-config-status','默认 '+defaultBubbleTextLimit+' 字，填 0 不拆分。只影响显示，不修改提示词或原文。'));
+      streamBox.append(nameToggle,countRow,element('p','susu-config-status','默认 '+defaultBubbleTextLimit+' 字，填 0 不拆分。多出的 '+bubbleTailAllowance+' 字以内（含标点）保留在同一条。只影响显示。'));
       const narration=input('checkbox'),toggle=element('label','susu-chat-toggle susu-narration-toggle');
       narration.checked=layout.fullBubbles;
       narration.setAttribute('role','switch');
