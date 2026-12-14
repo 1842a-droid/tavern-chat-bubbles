@@ -3274,11 +3274,11 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         const index=managedRuleIndex(entries),existing=entries[index];
         const next=entries.slice();
         if(disable && !existing)throw Error('未找到本插件的输出规则。');
-        if(existing)next[index]=disable?{...existing,name:managedBookEntry,enabled:false}:{...existing,...constantEntry(existing.uid,managedBookEntry,content)};
+        if(existing)next[index]=disable?{...existing,enabled:false}:{...existing,...constantEntry(existing.uid,existing.name,content)};
         else next.push(constantEntry(nextBookUid(entries),managedBookEntry,content));
         return patchStickerEntries(next,profile.rules,mode);
       });
-      const rows=await api.read(book),entry=rows.find(entry=>entry.name===managedBookEntry);
+      const rows=await api.read(book),entry=rows[managedRuleIndex(rows)];
       assertWorldScope(scope);
       if(!entry || (disable?entry.enabled:!entry.enabled || entry.content!==content.replace(oldStickerSuffix,'')))throw Error('未能核实世界书更新，请重试。');
       const stickers=acceptStickerEntries(scope,book,rows,profile.rules,mode);
