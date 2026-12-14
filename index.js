@@ -1,5 +1,5 @@
 import * as extensions from '/scripts/extensions.js';
-import { startBubbleRenderer } from './renderer.js?v=1.13.1';
+import { startBubbleRenderer } from './renderer.js?v=1.13.2';
 
 let activation;
 let runtime;

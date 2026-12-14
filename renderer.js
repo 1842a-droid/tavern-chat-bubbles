@@ -3304,20 +3304,26 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     if(!bubbleTextLimit || text.length<=bubbleTextLimit)return [text];
     const characters = bubbleGraphemes ? [...bubbleGraphemes.segment(text)].map(item=>item.segment) : [...text];
     const parts=[];
+    const minPart=Math.max(4,Math.ceil(bubbleTextLimit/3));
     let start=0;
     while(characters.length-start>bubbleTextLimit) {
       const end=start+bubbleTextLimit;
-      let sentence=0,space=0;
-      for(let at=start;at<end;at++) {
-        const ch=characters[at];
-        if(/[。！？!?；;\n…]/u.test(ch) || (ch==='.' && /\s/.test(characters[at+1])))sentence=at+1;
-        else if(/\s/u.test(ch) && at>start+bubbleTextLimit/2)space=at+1;
+      // If filling this bubble would leave a tiny tail, share the remaining
+      // text between the last two bubbles, preferring a nearby sentence end.
+      const target=characters.length-end<=minPart ? Math.ceil((start+characters.length)/2) : end;
+      const last=Math.min(end,characters.length-minPart);
+      let cut=target,best=Infinity,afterSentence=false;
+      for(let at=start+1;at<=last;at++) {
+        const prev=characters[at-1],next=characters[at];
+        if(!/[」』”’）】》]/u.test(prev)){
+          afterSentence=/[。！？!?；;\n…]/u.test(prev) || (prev==='.' && /\s/u.test(next));
+        }
+        if(at-start<minPart || /[，,、：:（「『“‘【《]/u.test(prev) ||
+          /[，,、：:。.!?！？；;…」』”’）】》]/u.test(next))continue;
+        const priority=afterSentence ? 0 : /\s/u.test(prev) ? 1 : 2;
+        const score=priority*bubbleTextLimit+Math.abs(at-target);
+        if(score<best){best=score;cut=at;}
       }
-      let cut=sentence || space || end;
-      while(cut<end && /^[」』”’）】》!?！？…]$/u.test(characters[cut]))cut++;
-      // At a hard limit, move the preceding character with its punctuation.
-      while(cut>start+1 && (/[，,、：:（「『“‘【《]/u.test(characters[cut-1]) ||
-        /[，,、：:。.!?！？；;…」』”’）】》]/u.test(characters[cut])))cut--;
       parts.push(characters.slice(start,cut).join(''));
       start=cut;
     }
