@@ -192,31 +192,6 @@ export function startBubbleRenderer() {
 .ios-chat .susu-redpacket-word{color:#FA9D3B}
 .ios-chat .susu-redpacket-icon{display:inline-block;width:11px;height:14px;margin-right:5px;vertical-align:-2px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 44'%3E%3Crect width='34' height='44' rx='2' fill='%23F44740'/%3E%3Cpath d='M0 11L17 22L34 11V2Q34 0 32 0H2Q0 0 0 2Z' fill='%23FB5D50'/%3E%3Ccircle cx='17' cy='21' r='5.5' fill='%23FBD35B'/%3E%3C/svg%3E") center/contain no-repeat}
 `;
-  const spacingContexts=new WeakMap(),spacingPadding=new WeakMap();
-  function alignMessagePunctuation(document){
-    alignBubbleGeometry(document);
-    const rows=[];
-    for(const bubble of document.querySelectorAll('.ios-bubble.susu-plain')){
-      const saved=spacingPadding.get(bubble);
-      if(saved){if(saved.value)bubble.style.setProperty('padding-right',saved.value,saved.priority);else bubble.style.removeProperty('padding-right');}
-      const walker=document.createTreeWalker(bubble,4),nodes=[];
-      for(let node=walker.nextNode();node;node=walker.nextNode())if(node.data.trim()&&!node.parentElement?.closest('svg,.susu-bubble-backdrop,[aria-hidden="true"]'))nodes.push(node);
-      const last=nodes.at(-1),match=last&&/([，。！？、；：）》】」』〗〉”’…])(\s*)$/u.exec(last.data);
-      if(!match){spacingPadding.delete(bubble);continue;}
-      rows.push({bubble,saved:saved||{value:bubble.style.getPropertyValue('padding-right'),priority:bubble.style.getPropertyPriority('padding-right')},first:Array.from(nodes.map(node=>node.data).join('').trimStart())[0]||'',glyph:match[1]});
-    }
-    if(!rows.length)return;
-    let context=spacingContexts.get(document);
-    if(!context){context=document.createElement('canvas').getContext('2d');if(!context)return;spacingContexts.set(document,context);}
-    const changes=rows.map(({bubble,saved,first,glyph})=>{
-      const style=document.defaultView.getComputedStyle(bubble);
-      context.font=style.fontStyle+' '+style.fontWeight+' '+style.fontSize+' '+style.fontFamily;
-      const end=context.measureText(glyph),start=context.measureText(first),leftBlank=Math.max(0,-start.actualBoundingBoxLeft),padding=parseFloat(style.paddingRight);
-      const trim=Math.max(0,Math.min(padding,parseFloat(style.fontSize)*.75,end.width-end.actualBoundingBoxRight-leftBlank));
-      return {bubble,saved,value:(Number.isFinite(trim)?Math.round((padding-trim)*100)/100:padding)+'px'};
-    });
-    for(const {bubble,saved,value}of changes){spacingPadding.set(bubble,saved);if(bubble.style.paddingRight!==value)bubble.style.paddingRight=value;}
-  }
   function group(document, profile, scope) {
     const resolve=actorResolver(scope,profile.appearance);
     for (const thread of document.querySelectorAll('.ios-thread')) {
@@ -327,7 +302,7 @@ export function startBubbleRenderer() {
       }
     }
     applyChatFonts(document);
-    alignMessagePunctuation(document);
+    alignBubbleGeometry(document);
     drawShapes(document);
   }
   function drawShapes(document) {
@@ -521,7 +496,7 @@ export function startBubbleRenderer() {
     }
     apply(document);
     if (!documents.has(document)) {
-      const redraw=()=>{if(documents.has(document)){alignMessagePunctuation(document);drawShapes(document);}};
+      const redraw=()=>{if(documents.has(document)){alignBubbleGeometry(document);drawShapes(document);}};
       const observer = new host.ResizeObserver(redraw);
       document.fonts?.addEventListener?.('loadingdone',redraw);
       observer.susuFontCleanup=()=>document.fonts?.removeEventListener?.('loadingdone',redraw);
@@ -1186,7 +1161,8 @@ export function startBubbleRenderer() {
   const studioCss=collectionCss(studioStyles)+`
 .ios-chat[data-chat-layout] .ios-thread>.ios-msg>.ios-bubble.susu-plain{
   --susu-text-inset:max(0px,calc(var(--profile-pad-x,12px) - var(--susu-border-x,1px)));
-  padding-inline:var(--susu-text-inset)!important;margin-inline:0!important;text-indent:0;text-align:start;
+  padding-inline:var(--susu-text-inset)!important;margin-inline:0!important;text-indent:0;
+  text-align:justify;text-align-last:start;
   max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;text-spacing-trim:trim-start
 }
 .ios-chat[data-chat-layout] .ios-thread>.ios-msg.susu-decorated{padding-block:9px 6px}
@@ -2196,6 +2172,7 @@ export function startBubbleRenderer() {
         names:['original','both','off'].includes(layout.names) ? layout.names : 'original',
         userBubbles:layout.userBubbles!==false,
         fullBubbles:layout.fullBubbles!==false,
+        narratorName:string(layout.narratorName,60),
         sizes:Object.fromEntries(Object.entries(sizeFields).flatMap(([key,[,min,max]])=>{
           const value = Number(layout.sizes?.[key]);
           return layout.sizes?.[key] !== '' && layout.sizes?.[key] != null && Number.isFinite(value)
@@ -2322,6 +2299,8 @@ export function startBubbleRenderer() {
     const resolve = actorResolver(scope,appearance);
     const frame = document.defaultView?.frameElement;
     const isPreview = frame?.hasAttribute('data-preview-side');
+    // Keep the narrator's theme and side even if the display name matches a player.
+    const isNarration = state.sources.get(frame)?.user===false;
     const actorPreview = frame?.dataset.previewSide==='actor';
     const useDraft = frame?.dataset.previewMode!=='applied';
     const previewTarget = actorPreview && (actorTargets(scope,appearance).find(target=>target.id===frame.dataset.previewTarget) || actorTargets(scope,appearance)[1]);
@@ -2363,6 +2342,7 @@ export function startBubbleRenderer() {
         const roleName = actorPreview ? previewTarget.name : isPreview ? (right ? scope.user : scope.char) : sourceName;
         const actor = previewTarget?.id==='npc'
           ? {...previewTarget.actor,name:previewTarget.name} : resolve(roleName === 'right' || roleName === 'left' ? '' : roleName,right?'user':'char');
+        if(isNarration && layout.narratorName) actor.name=layout.narratorName;
         const assigned = !isPreview || actorPreview && !useDraft ? actor.bubbleTheme : null;
         const paint = !isPreview || actorPreview && !useDraft ? actor.paint : {};
         rowPaint.set(row,{paint,assigned});
@@ -3548,7 +3528,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     function applyTheme(item) {
       const scope=scoped(), profile=chatProfile(scope), appearance=profile.appearance;
       if(applyTo.value==='all') {
-        if(item.layout) appearance.layout=item.layout;
+        if(item.layout) {
+          const {fullBubbles,narratorName}=appearance.layout;
+          appearance.layout={...item.layout,fullBubbles,narratorName};
+        }
         if(item.paints) for(const [role,actor] of Object.entries(appearance.roles)) actor.paint=cleanPaint(item.paints[role]);
         saveProfile(scope,{theme:phone.normalize(item.theme),appearance:cleanAppearance(appearance)});
         previewMode.value='applied';
@@ -3640,6 +3623,33 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const view=select({floors:'分楼显示',joined:'同层群聊'},joined?'joined':'floors');
       const hint=element('p','susu-config-status',joined?'玩家和 AI 消息连续显示。点群名旁的「楼层操作」可编辑、重抽或删除。':'同层群聊会把玩家和 AI 消息排在一起，保留原始楼层和聊天记录。');
       streamBox.replaceChildren(streamBox.firstElementChild,title('显示方式',view),hint);
+      const narration=input('checkbox'),toggle=element('label','susu-narration-toggle');
+      narration.checked=layout.fullBubbles;
+      narration.setAttribute('role','switch');
+      toggle.append('无发言人的 AI 正文显示为旁白气泡',narration);
+      const narrator=input('text',layout.narratorName,'留空使用「旁白」');
+      narrator.maxLength=60;
+      narrator.disabled=!narration.checked;
+      streamBox.append(toggle,title('旁白名称',narrator));
+      narration.addEventListener('change',report(layoutStatus,()=>{
+        const scope=scoped(),{appearance}=chatProfile(scope);
+        appearance.layout.fullBubbles=narration.checked;
+        saveProfile(scope,{appearance});
+        narrator.disabled=!narration.checked;
+        scheduleFrameScan(0);
+        setStatus(layoutStatus,narration.checked?'已开启旁白气泡。':'无发言人的 AI 正文将保留原文。');
+      }));
+      narrator.addEventListener('change',report(layoutStatus,()=>{
+        const scope=scoped(),{appearance}=chatProfile(scope);
+        appearance.layout.narratorName=string(narrator.value,60);
+        saveProfile(scope,{appearance});
+        narrator.value=appearance.layout.narratorName;
+        phone.sync();
+        setStatus(layoutStatus,'已保存旁白名称。');
+      }));
+      narrator.addEventListener('keydown',event=>{
+        if(event.key==='Enter' && !event.isComposing){event.preventDefault();narrator.blur();}
+      });
       const limit=input('number',getRenderLimit());
       limit.min='0';limit.step='1';limit.inputMode='numeric';limit.required=true;
       const feedback=element('p','susu-config-status');
@@ -3685,9 +3695,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const avatars=select({group:'每组显示',each:'每条显示',off:'隐藏'},layout.avatars);
       const names=select({original:'跟随原样式',both:'显示双方',off:'隐藏'},layout.names);
       const myself=select({all:'美化我的消息',formatted:'保留普通原文'},layout.userBubbles?'all':'formatted');
-      const prose=select({all:'全文气泡',formatted:'只渲染格式化消息'},layout.fullBubbles?'all':'formatted');
       section.append(title('排版',mode),title('头像',avatars),title('名字',names));
-      if(!joined)section.append(title('AI 正文显示',prose),title('我的消息',myself));
+      if(!joined)section.append(title('我的消息',myself));
       const idEditor=labelEditor(layout.nameStyle);
       const sizes={};
       for (const [key,[label,min,max,step]] of Object.entries(sizeFields)) {
@@ -3697,7 +3706,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       function apply(reset=false) {
         const scope=scoped();
         const appearance=chatProfile(scope).appearance;
-        appearance.layout={nameStyle:idEditor.read(),mode:mode.value,avatars:avatars.value,names:names.value,userBubbles:myself.value==='all',fullBubbles:prose.value==='all',sizes:reset?{}:Object.fromEntries(Object.entries(sizes).map(([key,field])=>[key,field.value]))};
+        appearance.layout={...appearance.layout,nameStyle:idEditor.read(),mode:mode.value,avatars:avatars.value,names:names.value,userBubbles:myself.value==='all',sizes:reset?{}:Object.fromEntries(Object.entries(sizes).map(([key,field])=>[key,field.value]))};
         saveProfile(scope,{appearance:cleanAppearance(appearance)});
         phone.sync(); scheduleFrameScan(0); buildLayout(); setStatus(layoutStatus,'已保存排版。');
       }
@@ -3707,7 +3716,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         button('使用预设尺寸',report(layoutStatus,()=>apply(true))),
       );
       mode.addEventListener('change',report(layoutStatus,()=>apply(true)));
-      for (const field of [avatars,names,prose,myself]) field.addEventListener('change',report(layoutStatus,()=>apply()));
+      for (const field of [avatars,names,myself]) field.addEventListener('change',report(layoutStatus,()=>apply()));
       const idActions=element('div','susu-config-actions');
       idActions.append(button('恢复默认',idEditor.reset),button('保存名字样式',report(layoutStatus,()=>{apply();layoutBox.querySelector('.susu-id-editor').open=true;})));
       idEditor.box.append(idActions);
@@ -4412,6 +4421,11 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
 #susujji-beauty-v5 .studio-canvas .studio-sample{transform:scale(.84);white-space:nowrap;max-width:none;justify-self:center}
 #susujji-beauty-v5 .studio-filters.studio-topics{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:3px}
 #susujji-beauty-v5 .studio-filters.studio-topics:not(.pf-filters) button{flex:1 0 36px;min-width:0;padding:8px 2px;white-space:nowrap}
+#susujji-beauty-v5 .susu-config .susu-narration-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 8px;color:var(--susu-text);cursor:pointer}
+#susujji-beauty-v5 .susu-config .susu-narration-toggle input[type=checkbox]{appearance:none;flex:none;width:36px;height:22px;min-height:0;margin:0;padding:3px;border:0;border-radius:12px;background:#858594;cursor:pointer}
+#susujji-beauty-v5 .susu-config .susu-narration-toggle input:checked{background:var(--susu-accent)}
+#susujji-beauty-v5 .susu-narration-toggle input::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
+#susujji-beauty-v5 .susu-narration-toggle input:checked::before{transform:translateX(14px)}
 #susujji-beauty-v5 .susu-config-actions.susu-floor-range{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;margin:13px 0 5px}
 #susujji-beauty-v5 .susu-floor-range label{display:grid;min-width:0;gap:4px}
 #susujji-beauty-v5 .susu-floor-range input{width:100%;min-width:0;box-sizing:border-box;min-height:36px}
@@ -7119,7 +7133,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       for(const message of row.querySelectorAll('.mes_text')){
         if(message.querySelector('textarea.edit_textarea,[contenteditable=true]'))continue;
         placeRawBlocks(message);
-        if(row.getAttribute('is_system')!=='true')placeProseBubbles(message,joined || (user?userBubbles:fullBubbles),user);
+        if(row.getAttribute('is_system')!=='true')placeProseBubbles(message,user ? joined || userBubbles : fullBubbles,user);
       }
       for(const frame of row.querySelectorAll('iframe[id^="TH-message--"]')){
         if(!state.sources.has(frame) && frame.contentDocument)mountFloorSources(frame.contentDocument);
@@ -7138,7 +7152,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     if(event.key===renderLimitKey || event.key===null)scheduleFrameScan(0);
     if(event.key===fontSwitchKey)phoneUi.sync();
     if(event.key===rendererKey || event.key===null) switchRenderer(readLocal(rendererKey,true)!==false,false);
-    if (event.key?.startsWith(profileKey) || event.key === null) syncThemes();
+    if(event.key?.startsWith(profileKey) && event.key===profileKey+currentScope().key){
+      syncThemes();
+      scheduleFrameScan(0);
+    }else if(event.key===null)syncThemes();
   }
   function scheduleFrameScan(delay=260) {
     host.clearTimeout(state.scanTimer);
