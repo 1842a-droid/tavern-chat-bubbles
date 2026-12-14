@@ -2977,7 +2977,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   // template lets people maintain additional links in the worldbook itself.
   function patchStickerEntries(entries,rules,mode){
     const out=entries.slice(),find=name=>out.findIndex(row=>row.name===name);
-    const p=find(managedBookEntry),main=out[p];
+    const p=managedRuleIndex(out),main=out[p];
     if(!main)throw Error('未找到输出规则，请在「输出格式」重新写入世界书。');
     const i=out.findIndex(ownsStickerList),list=out[i];
     const disable=mode==='disable';
@@ -3179,7 +3179,11 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     slot.append(frame); bindFrame(frame);
   }
   const legacyBookAppearance='【聊天气泡·数据】外观配置';
-  const managedBookEntry='【酥酥叽线上】输出规则';
+  const managedBookEntry='【聊天气泡】输出规则';
+  function managedRuleIndex(entries){
+    const index=entries.findIndex(entry=>entry.name===managedBookEntry);
+    return index>=0 ? index : entries.findIndex(entry=>entry.name==='【酥酥叽线上】输出规则');
+  }
   let worldWriteBusy=false;
   function worldApi() {
     const api=host.TavernHelper || {};
@@ -3267,10 +3271,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const mode=disable?'disable':'publish';
       await api.update(book,entries=>{
         assertWorldScope(scope);
-        const existing=entries.find(entry=>entry.name===managedBookEntry);
+        const index=managedRuleIndex(entries),existing=entries[index];
         const next=entries.slice();
         if(disable && !existing)throw Error('未找到本插件的输出规则。');
-        if(existing)next[next.indexOf(existing)]=disable?{...existing,enabled:false}:{...existing,...constantEntry(existing.uid,managedBookEntry,content)};
+        if(existing)next[index]=disable?{...existing,name:managedBookEntry,enabled:false}:{...existing,...constantEntry(existing.uid,managedBookEntry,content)};
         else next.push(constantEntry(nextBookUid(entries),managedBookEntry,content));
         return patchStickerEntries(next,profile.rules,mode);
       });
