@@ -1162,7 +1162,7 @@ export function startBubbleRenderer() {
 .ios-chat[data-chat-layout] .ios-thread>.ios-msg>.ios-bubble.susu-plain{
   --susu-text-inset:max(0px,calc(var(--profile-pad-x,12px) - var(--susu-border-x,1px)));
   padding-inline:var(--susu-text-inset)!important;margin-inline:0!important;text-indent:0;
-  text-align:justify;text-align-last:start;
+  text-align:start;
   max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;text-spacing-trim:trim-start
 }
 .ios-chat[data-chat-layout] .ios-thread>.ios-msg.susu-decorated{padding-block:9px 6px}
