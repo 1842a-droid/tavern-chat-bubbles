@@ -49,7 +49,7 @@ export function startBubbleRenderer() {
   }
   function read() { return normalizeTheme(chatProfile().theme); }
   function editorTheme() { return draftTheme || read(); }
-  function previewOnly(on) { draftTheme=on ? editorTheme() : null; sync(); }
+  function previewOnly(on,theme=editorTheme()) { draftTheme=on ? theme : null; sync(); }
   function actorTheme(theme,name,player) {
     const value=normalizeTheme(theme);
     const field=player?'ownerBg':'recvBg';
@@ -2015,6 +2015,8 @@ export function startBubbleRenderer() {
   const profileKey = 'susu_chat_profile_v1:';
   const themeLibraryKey = 'susu_chat_themes_v1';
   const roleLibraryKey = 'susu_chat_role_sets_v1';
+  const defaultBubbleTextLimit=70;
+  const validTextLimit=value=>Number.isSafeInteger(value) && (value===0 || value>=10);
   const layouts = { original:'经典对话', compact:'紧凑对话', roomy:'宽松对话', left:'全左对齐' };
   const layoutDefaults = {
     original:{font:14,line:1.4,width:78,max:420,spacing:3,speaker:2,avatar:30,gap:6,padX:12,padY:5},
@@ -2099,6 +2101,29 @@ export function startBubbleRenderer() {
     writeLocal(profileKey+scope.key,profile);
     return profile;
   }
+  // A plan may contain many embedded avatars. Keep it out of the live profile
+  // and list only keys when opening the picker.
+  async function appearancePlans(scope,method,name,payload) {
+    const db=await new Promise((resolve,reject)=>{
+      const request=host.indexedDB.open('tavern-chat-bubbles-appearance',1);
+      request.onupgradeneeded=()=>request.result.createObjectStore('plans');
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>reject(Error('无法打开本机外观方案库。'));
+    });
+    try {
+      return await new Promise((resolve,reject)=>{
+        const read=method==='list' || method==='get';
+        const tx=db.transaction('plans',read?'readonly':'readwrite');
+        const store=tx.objectStore('plans'), key=[scope.key,name];
+        const request=method==='list' ? store.getAllKeys(host.IDBKeyRange.bound([scope.key],[scope.key,[]]))
+          : method==='get' ? store.get(key)
+          : method==='delete' ? store.delete(key)
+          : store[method](payload,key);
+        tx.oncomplete=()=>resolve(request.result);
+        tx.onabort=()=>reject(Error(tx.error?.name==='QuotaExceededError'?'本机存储空间不足，无法保存外观方案。':'外观方案操作失败，请重新打开设置后重试。'));
+      });
+    } finally { db.close(); }
+  }
   function imageAddress(value) {
     const input = string(value,320000);
     if(avatarSources.has(input)) return input;
@@ -2169,7 +2194,8 @@ export function startBubbleRenderer() {
         mode:Object.hasOwn(layouts,layout.mode) ? layout.mode : 'original',
         avatars:['group','each','off'].includes(layout.avatars) ? layout.avatars : 'group',
         nameStyle:cleanLabel(layout.nameStyle),
-        names:['original','both','off'].includes(layout.names) ? layout.names : 'original',
+        names:layout.names==='off'?'off':'both',
+        textLimit:validTextLimit(layout.textLimit)?layout.textLimit:defaultBubbleTextLimit,
         userBubbles:layout.userBubbles!==false,
         fullBubbles:layout.fullBubbles!==false,
         narratorName:string(layout.narratorName,60),
@@ -2261,7 +2287,6 @@ export function startBubbleRenderer() {
 .ios-chat[data-chat-layout="left"] .ios-thread>.ios-msg{align-self:flex-start;align-items:flex-start;margin-right:auto;margin-left:8px}
 .ios-chat[data-chat-layout="left"] .ios-thread>.ios-msg>.ios-name{display:block}
 .ios-chat[data-chat-names="both"] .ios-thread>.ios-msg>.ios-name{display:block}
-.ios-chat[data-susu-legacy][data-chat-names="original"] .ios-thread>.ios-msg>.ios-name:not(:empty){display:block}
 .ios-chat[data-chat-names] .ios-thread>.ios-msg>.ios-name:empty,.ios-chat[data-chat-names="off"] .ios-thread>.ios-msg>.ios-name{display:none}
 .ios-chat .susu-role-avatar{position:absolute;display:grid;place-items:center;bottom:min(var(--profile-avatar-lift,0px),max(0px,100% - var(--profile-avatar)));width:var(--profile-avatar);height:var(--profile-avatar);overflow:hidden;border-radius:30%;background:var(--profile-avatar-bg,#dde6ea);color:#3b4a53;font-size:clamp(10px,calc(var(--profile-avatar) * .39),22px);line-height:1}
 .ios-chat .susu-role-avatar[hidden]{display:none}
@@ -2338,7 +2363,6 @@ export function startBubbleRenderer() {
         const name = row.querySelector(':scope > .ios-name');
         if (name && !Object.hasOwn(name.dataset,'chatOriginal')) name.dataset.chatOriginal = name.textContent.trim();
         const sourceName = row.dataset.susuSender || '';
-        const originalName = name?.dataset.chatOriginal || '';
         const roleName = actorPreview ? previewTarget.name : isPreview ? (right ? scope.user : scope.char) : sourceName;
         const actor = previewTarget?.id==='npc'
           ? {...previewTarget.actor,name:previewTarget.name} : resolve(roleName === 'right' || roleName === 'left' ? '' : roleName,right?'user':'char');
@@ -2357,9 +2381,7 @@ export function startBubbleRenderer() {
         if (name) {
           const nameStyle=actor.nameStyle || layout.nameStyle;
           paintLabel(name,nameStyle);
-          const below=nameStyle.place==='below';
-          const showLabel=row.classList.contains(below?'susu-run-end':'susu-run-start') && (originalName || layout.names==='both' || below && !['left','right'].includes(sourceName));
-          const label = showLabel ? actor.name : '';
+          const label = layout.names==='off' ? '' : actor.name;
           if (name.textContent !== label) name.textContent = label;
         }
         let avatar = row.querySelector(':scope > .susu-role-avatar');
@@ -2459,16 +2481,57 @@ export function startBubbleRenderer() {
   // The frame has its own font set. Share only font declarations, never the
   // tavern's full stylesheet (which may style #chat, images and tool icons).
   const fontSwitchKey='susujji:bubbles:theme-fonts:v1';
-  const fontFaces={
-    pixel:['缝合像素',570,'Fusion Pixel 12px Mono latin'],
-    round:['猫啃糖圆',383,'MaoKenTangYuan (beta)'],
-    pen:['霞鹜文楷',292,'LXGW WenKai'],
-    mincho:['汇文明朝',256,'Huiwen-mincho'],
-    song:['京华老宋',309,'KingHwaOldSong'],
-    oblique:['得意黑',92,'Smiley Sans Oblique'],
-    note:['写意体',802,'YShi-Written'],
-    clean:['寒蝉全圆',3,'寒蝉全圆体']
+  // Local families come first. The web face covers phones without the desktop font.
+  const fontGroups={
+    常用字体:{
+      hei:['黑体',69,'Noto Sans CJK','SimHei','黑体','Heiti SC'],
+      simsun:['宋体',285,'Noto Serif CJK','SimSun','宋体','Songti SC'],
+      kai:['楷体',482,'CooperZhengKai','KaiTi','楷体','Kaiti SC'],
+      fang:['仿宋',7,'Zhuque Fangsong (technical preview)','FangSong','仿宋','STFangsong'],
+      yahei:['微软雅黑',69,'Noto Sans CJK','Microsoft YaHei','微软雅黑','PingFang SC'],
+    },
+    黑体与等宽:{
+      sourceSans:['思源黑体',69,'Noto Sans CJK'],
+      xihei:['霞鹜新晰黑',19,'LXGW Neo XiHei'],
+      hei975:['霞鹜 975 黑体',185,'LXGW 975 Hei SC 400W'],
+      marker:['霞鹜漫黑',134,'LXGW Marker Gothic'],
+      oblique:['得意黑',92,'Smiley Sans Oblique'],
+      maple:['Maple 等宽',442,'Maple Mono NF CN'],
+    },
+    宋体与明朝:{
+      sourceSerif:['思源宋体',285,'Noto Serif CJK'],
+      zhisong:['霞鹜新致宋',22,'LXGW Neo ZhiSong'],
+      zhuque:['朱雀仿宋',7,'Zhuque Fangsong (technical preview)'],
+      spring:['仲春仿宋',583,'Sotyr Fangsong'],
+      mincho:['汇文明朝',256,'Huiwen-mincho'],
+      song:['京华老宋',309,'KingHwaOldSong'],
+      xiaowei:['站酷小薇',265,'ZCOOL XiaoWei'],
+    },
+    楷书与手写:{
+      pen:['霞鹜文楷',292,'LXGW WenKai'],
+      zhenkai:['霞鹜臻楷',2,'LXGW ZhenKai GB'],
+      zhengkai:['汇迹正楷',482,'CooperZhengKai'],
+      brush:['马善政毛笔楷书',31,'Ma Shan Zheng'],
+      feibai:['仓耳非白',480,'TsangerFeiBai W03'],
+      note:['写意体',802,'YShi-Written'],
+      hanchan:['云峰寒蝉体',444,'YFHCT'],
+      yuanmo:['荆南缘默体',133,'Kingnamype Yuanmo SC'],
+    },
+    圆体与趣味:{
+      clean:['寒蝉全圆',3,'寒蝉全圆体'],
+      jiangcheng:['江城圆体',59,'JiangChengYuanTi'],
+      shuyuan:['仓耳舒圆体',481,'TsangerShuYuanT W03'],
+      round:['猫啃糖圆',383,'MaoKenTangYuan (beta)'],
+      zhuyuan:['猫啃珠圆体',88,'MaokenZhuyuanTi'],
+      wangxing:['猫啃忘形圆',519,'MaoKenWangXingYuan'],
+      happy:['站酷快乐体',47,'HappyZcool-2016'],
+      pixel:['缝合像素',570,'Fusion Pixel 12px Mono latin'],
+      douyin:['抖音美好体',84,'DouyinSans'],
+      pangmen:['庞门正道粗书体',259,'PangMenZhengDao-Cu6.0'],
+      bobo:['荆南波波黑',298,'荆南波波黑'],
+    },
   };
+  const fontFaces=Object.assign({},...Object.values(fontGroups));
   const fontChoice=key=>key==='host' || Object.hasOwn(fontFaces,key)?key:'auto';
   function themeFont(theme){
     const selected=fontChoice(theme.font);
@@ -2540,8 +2603,13 @@ export function startBubbleRenderer() {
         }
       }
       const font=fontFaces[key];
-      if(font)links.add(zeoUrl(font[1]));
-      const family=(font?'"'+font[2]+'", ':'')+bySide.get(side)+', system-ui, sans-serif';
+      const families=[];
+      if(font){
+        const [,id,webFamily,...localFamilies]=font;
+        links.add(zeoUrl(id));
+        for(const name of [...localFamilies,webFamily])families.push('"'+name+'"');
+      }
+      const family=[...families,bySide.get(side),'system-ui','sans-serif'].join(', ');
       for(const bubble of row.querySelectorAll('.susu-plain')){
         if(bubble.dataset.susuFont===family)continue;
         bubble.dataset.susuFont=family;
@@ -3216,21 +3284,26 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     return Boolean(activeWorldbook(profile,scope));
   }
 
-  const bubbleTextLimit = 48;
+  let bubbleTextLimit=defaultBubbleTextLimit;
   const bubbleGraphemes = typeof Intl.Segmenter==='function' ? new Intl.Segmenter('zh', {granularity:'grapheme'}) : null;
   function splitBubbleText(text) {
+    if(!bubbleTextLimit || text.length<=bubbleTextLimit)return [text];
     const characters = bubbleGraphemes ? [...bubbleGraphemes.segment(text)].map(item=>item.segment) : [...text];
     const parts=[];
     let start=0;
     while(characters.length-start>bubbleTextLimit) {
       const end=start+bubbleTextLimit;
-      let sentence=0, clause=0;
-      for(let at=start+Math.floor(bubbleTextLimit*.48);at<end;at++) {
-        if(/[。！？!?；;\n]/u.test(characters[at])) sentence=at+1;
-        else if(/[，、,：:\s]/u.test(characters[at])) clause=at+1;
+      let sentence=0,space=0;
+      for(let at=start;at<end;at++) {
+        const ch=characters[at];
+        if(/[。！？!?；;\n…]/u.test(ch) || (ch==='.' && /\s/.test(characters[at+1])))sentence=at+1;
+        else if(/\s/u.test(ch) && at>start+bubbleTextLimit/2)space=at+1;
       }
-      let cut=sentence || clause || end;
-      while(cut<end && /^[」』”’）】》!?！？…]$/u.test(characters[cut])) cut++;
+      let cut=sentence || space || end;
+      while(cut<end && /^[」』”’）】》!?！？…]$/u.test(characters[cut]))cut++;
+      // At a hard limit, move the preceding character with its punctuation.
+      while(cut>start+1 && (/[，,、：:（「『“‘【《]/u.test(characters[cut-1]) ||
+        /[，,、：:。.!?！？；;…」』”’）】》]/u.test(characters[cut])))cut--;
       parts.push(characters.slice(start,cut).join(''));
       start=cut;
     }
@@ -3466,6 +3539,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const themeName = input('text','','例如：我的晚安主题'); themeName.maxLength=40;
     const library = select({'':'选择已保存的主题'});
     const applyTo=select({'all':'整个档案'},'all');
+    const planTarget=select({'all':'整个档案'},'all');
     const previewActor=select({},'');
     const previewMode=select({draft:'当前编辑',applied:'已应用的外观'},'draft');
     previewMode.dataset.susuPreviewMode='';
@@ -3489,7 +3563,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     function rebuildRoleMenus() {
       const targets=actorTargets(openedScope,chatProfile(openedScope).appearance);
       const options=Object.fromEntries(targets.map(target=>[target.id,target.label]));
-      for(const [node,list,fallback] of [[previewActor,options,'char'],[applyTo,{all:'整个档案',...options},'all']]) {
+      const targetsWithAll={all:'整个档案',...options};
+      for(const [node,list,fallback] of [[previewActor,options,'char'],[applyTo,targetsWithAll,'all'],[planTarget,targetsWithAll,'all']]) {
         const value=Object.hasOwn(list,node.value) ? node.value : fallback;
         node.replaceChildren(...select(list,value).children);
         node.value=value;
@@ -3623,7 +3698,35 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const view=select({floors:'分楼显示',joined:'同层群聊'},joined?'joined':'floors');
       const hint=element('p','susu-config-status',joined?'玩家和 AI 消息连续显示。点群名旁的「楼层操作」可编辑、重抽或删除。':'同层群聊会把玩家和 AI 消息排在一起，保留原始楼层和聊天记录。');
       streamBox.replaceChildren(streamBox.firstElementChild,title('显示方式',view),hint);
-      const narration=input('checkbox'),toggle=element('label','susu-narration-toggle');
+      const names=input('checkbox'),nameToggle=element('label','susu-chat-toggle');
+      names.checked=layout.names!=='off';
+      names.setAttribute('role','switch');
+      nameToggle.append('每条气泡显示发言人 ID',names);
+      names.addEventListener('change',report(layoutStatus,()=>{
+        const scope=scoped(),{appearance}=chatProfile(scope);
+        appearance.layout.names=names.checked?'both':'off';
+        saveProfile(scope,{appearance});
+        phone.sync();
+        setStatus(layoutStatus,names.checked?'已显示每条气泡的发言人 ID。':'已隐藏发言人 ID。');
+      }));
+      const countRow=element('div','susu-config-actions susu-floor-range');
+      const textLimit=input('number',layout.textLimit);
+      textLimit.min='0';textLimit.step='1';textLimit.inputMode='numeric';textLimit.required=true;
+      const saveCount=report(layoutStatus,()=>{
+        const scope=scoped(),{appearance}=chatProfile(scope);
+        const count=textLimit.valueAsNumber;
+        if(!validTextLimit(count))throw Error('请输入至少 10 的整数，或填 0 关闭自动拆分。');
+        appearance.layout.textLimit=count;
+        saveProfile(scope,{appearance});
+        scheduleFrameScan(0);
+        setStatus(layoutStatus,count?'每条气泡最多显示 '+count+' 字。':'已关闭按字数拆分。');
+      });
+      textLimit.addEventListener('keydown',event=>{
+        if(event.key==='Enter'){event.preventDefault();saveCount(event);}
+      });
+      countRow.append(title('每条气泡字数上限',textLimit),button('保存上限',saveCount));
+      streamBox.append(nameToggle,countRow,element('p','susu-config-status','默认 '+defaultBubbleTextLimit+' 字，填 0 不拆分。只影响显示，不修改提示词或原文。'));
+      const narration=input('checkbox'),toggle=element('label','susu-chat-toggle susu-narration-toggle');
       narration.checked=layout.fullBubbles;
       narration.setAttribute('role','switch');
       toggle.append('无发言人的 AI 正文显示为旁白气泡',narration);
@@ -3693,9 +3796,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const section=element('div','susu-config-grid');
       const mode=select(layouts,layout.mode);
       const avatars=select({group:'每组显示',each:'每条显示',off:'隐藏'},layout.avatars);
-      const names=select({original:'跟随原样式',both:'显示双方',off:'隐藏'},layout.names);
       const myself=select({all:'美化我的消息',formatted:'保留普通原文'},layout.userBubbles?'all':'formatted');
-      section.append(title('排版',mode),title('头像',avatars),title('名字',names));
+      section.append(title('排版',mode),title('头像',avatars));
       if(!joined)section.append(title('我的消息',myself));
       const idEditor=labelEditor(layout.nameStyle);
       const sizes={};
@@ -3706,7 +3808,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       function apply(reset=false) {
         const scope=scoped();
         const appearance=chatProfile(scope).appearance;
-        appearance.layout={...appearance.layout,nameStyle:idEditor.read(),mode:mode.value,avatars:avatars.value,names:names.value,userBubbles:myself.value==='all',sizes:reset?{}:Object.fromEntries(Object.entries(sizes).map(([key,field])=>[key,field.value]))};
+        appearance.layout={...appearance.layout,nameStyle:idEditor.read(),mode:mode.value,avatars:avatars.value,userBubbles:myself.value==='all',sizes:reset?{}:Object.fromEntries(Object.entries(sizes).map(([key,field])=>[key,field.value]))};
         saveProfile(scope,{appearance:cleanAppearance(appearance)});
         phone.sync(); scheduleFrameScan(0); buildLayout(); setStatus(layoutStatus,'已保存排版。');
       }
@@ -3716,7 +3818,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         button('使用预设尺寸',report(layoutStatus,()=>apply(true))),
       );
       mode.addEventListener('change',report(layoutStatus,()=>apply(true)));
-      for (const field of [avatars,names,myself]) field.addEventListener('change',report(layoutStatus,()=>apply()));
+      for (const field of [avatars,myself]) field.addEventListener('change',report(layoutStatus,()=>apply()));
       const idActions=element('div','susu-config-actions');
       idActions.append(button('恢复默认',idEditor.reset),button('保存名字样式',report(layoutStatus,()=>{apply();layoutBox.querySelector('.susu-id-editor').open=true;})));
       idEditor.box.append(idActions);
@@ -3772,13 +3874,23 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     pages.gallery.append(filters,gallery);
     const fontsBox=card('气泡字体'),fontGrid=element('div','susu-config-grid');
     const master=select({off:'关闭 · 跟随酒馆',on:'开启主题字体'},readLocal(fontSwitchKey,false)===true?'on':'off');
-    const family=select({auto:'自动搭配',host:'跟随酒馆',...Object.fromEntries(Object.entries(fontFaces).map(([id,font])=>[id,font[0]]))});
+    const family=select({auto:'自动搭配',host:'跟随酒馆'});
+    for(const [label,fonts] of Object.entries(fontGroups)){
+      const group=element('optgroup');
+      group.label=label;
+      for(const [key,[name]] of Object.entries(fonts))group.append(new host.Option(name,key));
+      family.append(group);
+    }
     const fontHint=element('p','susu-config-status');
     function showFont(){
       const theme=phone.editorTheme(),choice=fontFaces[themeFont(theme)];
       family.value=fontChoice(theme.font);family.disabled=master.value==='off';
-      fontHint.textContent=family.disabled?'当前使用酒馆正文字体。开启后会按需联网加载 ZeoSeven 字体。':
-        '当前搭配 · '+(choice?.[0] || '酒馆正文')+'。字体随主题保存，加载失败时回退到酒馆字体。';
+      if(family.disabled)fontHint.textContent='开启后可选黑体、宋体等字体，在线字体由 ZeoSeven 按需加载。';
+      else if(!choice)fontHint.textContent='当前使用酒馆正文字体。';
+      else {
+        const fallback=Object.values(fontFaces).find(font=>font[1]===choice[1] && font.length===3);
+        fontHint.textContent='当前搭配 · '+choice[0]+(choice.length>3?'。本机缺少该字体时使用'+fallback[0]+'。':'。在线字体加载失败时使用酒馆字体。');
+      }
     }
     master.onchange=report(appearanceStatus,()=>{
       writeLocal(fontSwitchKey,master.value==='on');showFont();phone.sync();updatePreview();
@@ -3857,26 +3969,121 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     actionRow.append(applyLabel,applyButton,appearanceStatus);
     const previewMore=element('details','studio-preview-options');
     previewMore.append(element('summary','','预览选项'),previewOptions,previewStatus,loadRole,draftLabel);
-    const lengthToggle=button('长句',()=>{
-      const long=previewFrame.dataset.length!=='long';
-      previewFrame.dataset.length=long?'long':'short';
-      lengthToggle.textContent=long?'短句':'长句';
-      lengthToggle.setAttribute('aria-pressed',String(long));
-      updatePreview();
-    });
-    lengthToggle.className='susu-sample-length';
-    lengthToggle.setAttribute('aria-label','切换长短句预览');
-    lengthToggle.setAttribute('aria-pressed','false');
+    const lengthToggle=element('div','susu-sample-length');
+    lengthToggle.setAttribute('role','group');
+    lengthToggle.setAttribute('aria-label','预览长度');
+    for(const [length,label] of [['short','短句'],['long','长句']]){
+      const option=button(label,()=>{
+        previewFrame.dataset.length=length;
+        for(const item of lengthToggle.children)item.setAttribute('aria-pressed',String(item===option));
+        updatePreview();
+      });
+      option.setAttribute('aria-pressed',String(length==='short'));
+      lengthToggle.append(option);
+    }
     rolePreview.replaceChildren(preview,lengthToggle,previewMore);
 
     studio.append(toolbar,rolePreview,...Object.values(pages),actionRow);
     beauty.append(studio,layoutPage);showStudio('gallery');buildLayout();
 
     const transfer=card('外观配置');
+    const schemeName=input('text','','例如：日常、跑团');
+    schemeName.maxLength=40;
+    const schemes=select({'':'选择已保存的外观方案'});
+    const schemeNote=element('p','susu-config-status');
+    schemeNote.role='status';
+    const saveRow=element('div','susu-config-actions susu-floor-range');
+    const schemeFields=element('div','susu-config-grid');
+    const schemeActions=element('div','susu-config-actions');
+    const schemeHint=element('p','susu-plan-hint','保存已应用的气泡、字体、排版、人物和头像框。方案按角色或群聊保存在本机。');
+    function currentAppearance(scope){
+      const {theme,appearance}=chatProfile(scope);
+      return {format:'susujji-chat-appearance',version:1,theme:phone.normalize(theme),appearance};
+    }
+    function refreshSchemePreview(target='all'){
+      if(target==='all'){
+        const theme=phone.read();
+        phone.previewOnly(true,theme);
+        presetTitle=themeName.value='';
+        for(const tile of gallery.children)tile.setAttribute('aria-pressed',String(tile.dataset.themeId===theme.ornament));
+        syncPaintFields();
+      }else previewActor.value=target;
+      applyTo.value=target;
+      previewMode.value='applied';
+      refreshAppearance();
+    }
+    async function listSchemes(selected=''){
+      const keys=await appearancePlans(scoped(),'list');
+      schemes.replaceChildren(new host.Option(keys.length?'选择已保存的外观方案':'暂无外观方案',''),
+        ...keys.map(([,name])=>new host.Option(name,name)));
+      schemes.value=selected;
+    }
+    function updateSchemeActions(busy=false){
+      schemes.disabled=schemeName.disabled=planTarget.disabled=saveScheme.disabled=busy;
+      applyScheme.disabled=deleteScheme.disabled=busy || !schemes.value;
+    }
+    const runScheme=action=>async()=>{
+      updateSchemeActions(true);
+      try { await action(); }
+      catch(error){setStatus(schemeNote,error?.message || String(error),true);}
+      finally { updateSchemeActions(); }
+    };
+    schemes.addEventListener('change',()=>{
+      schemeName.value=schemes.value;
+      setStatus(schemeNote,'');
+      updateSchemeActions();
+    });
+    const saveScheme=button('保存外观方案',runScheme(async()=>{
+      const scope=scoped(),name=string(schemeName.value,40);
+      if(!name)throw Error('请填写外观方案名称。');
+      const exists=[...schemes.options].some(option=>option.value===name);
+      if(exists && !host.confirm('用当前已应用的外观覆盖「'+name+'」？'))return;
+      await appearancePlans(scope,exists?'put':'add',name,currentAppearance(scope));
+      await listSchemes(name);
+      schemeName.value=name;
+      setStatus(schemeNote,'已保存外观方案「'+name+'」。');
+    }));
+    const applyScheme=button('应用外观方案',runScheme(async()=>{
+      const name=schemes.value,target=planTarget.value;
+      const plan=await appearancePlans(scoped(),'get',name);
+      const scope=scoped();
+      if(!plan){await listSchemes();throw Error('方案已不存在，请重新选择。');}
+      if(target==='all'){
+        applyImported(plan);
+      }else{
+        const {appearance}=chatProfile(scope),saved=cleanAppearance(plan.appearance);
+        const current=actorTargets(scope,appearance).find(item=>item.id===target);
+        const source=actorTargets(scope,saved).find(item=>item.id===target);
+        if(!source || !current)throw Error('方案中没有对应的角色，请选择其他方案或应用到整个档案。');
+        const actor=target.startsWith('npc:') ? actorResolver(scope,saved)(source.name) : source.actor;
+        // Freeze inherited styling without changing speaker matching or other actors.
+        const theme=phone.normalize(plan.theme);
+        const bubbleTheme=actor.bubbleTheme || phone.actorTheme(theme,name,target==='user');
+        if(!actor.bubbleTheme)bubbleTheme.paint=cleanPaint({...actor.paint,...Object.fromEntries(Object.entries(theme.paint).filter(([,v])=>v))});
+        Object.assign(current.actor,actor,{name:current.actor.name,aliases:current.actor.aliases,
+          nameStyle:actor.nameStyle || saved.layout.nameStyle,bubbleTheme});
+        saveProfile(scope,{appearance:cleanAppearance(appearance)});
+      }
+      refreshSchemePreview(target);
+      setStatus(schemeNote,'已将「'+name+'」应用到'+planTarget.selectedOptions[0].textContent+'。');
+    }));
+    const deleteScheme=button('删除外观方案',runScheme(async()=>{
+      const scope=scoped(),name=schemes.value;
+      if(!name || !host.confirm('删除外观方案「'+name+'」？已应用的外观会保留。'))return;
+      await appearancePlans(scope,'delete',name);
+      await listSchemes();
+      schemeName.value='';
+      setStatus(schemeNote,'已删除外观方案「'+name+'」。');
+    }));
+    saveRow.append(title('外观方案名称',schemeName),saveScheme);
+    schemeFields.append(title('已保存的外观方案',schemes),title('方案应用范围',planTarget));
+    schemeActions.append(applyScheme,deleteScheme);
+    transfer.append(schemeHint,saveRow,schemeFields,schemeActions,schemeNote);
+    updateSchemeActions();
     const transfers=element('div','susu-config-actions');
     const file=input('file'); file.accept='.json,.txt,.cfg,.ini'; file.hidden=true;
     function applyImported(payload) {
-      const scope=scoped(), profile=chatProfile(scope);
+      const scope=scoped();
       if(payload?.format==='susujji-chat-appearance' && payload.version===1 && payload.appearance && payload.theme) {
         saveProfile(scope,{theme:phone.normalize(payload.theme),appearance:cleanAppearance(payload.appearance)});
         return;
@@ -3894,13 +4101,13 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const source=(await selected.text()).replace(/^\uFEFF/,'').trim();
       const payload=/^[{\[]/.test(source) ? JSON.parse(source) : parseLegacyConfig(source);
       applyImported(payload);
-      refreshAppearance(); setStatus(status,'已导入到「'+openedScope.name+'」。');
+      refreshSchemePreview(); setStatus(status,'已导入到「'+openedScope.name+'」。');
     }));
     transfers.append(
       button('导入外观配置',()=>file.click()),
       button('导出外观配置',report(status,()=>{
-        const scope=scoped(), profile=chatProfile(scope);
-        downloadFile({format:'susujji-chat-appearance',version:1,theme:phone.read(),appearance:profile.appearance},'聊天气泡外观-'+scope.name+'.json');
+        const scope=scoped();
+        downloadFile(currentAppearance(scope),'聊天气泡外观-'+scope.name+'.json');
         setStatus(status,'已导出当前档案的外观配置。');
       })),
       button('读取旧版世界书配置',report(status,async()=>{
@@ -3909,7 +4116,9 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         refreshAppearance(); setStatus(status,'已读取旧版世界书并应用到当前档案。');
       })),
     );
-    transfer.append(transfers,file); roles.append(transfer);
+    const fileTools=element('details','susu-plan-files');
+    fileTools.append(element('summary','','导入与导出外观配置'),transfers,file);
+    transfer.append(fileTools);
     const libraryBox=card('角色方案',true);
     const planName=input('text','','例如：周末调查组'); planName.maxLength=40;
     const planOptions=select({'':'选择已保存的角色方案'});
@@ -3955,8 +4164,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         setStatus(status,'已删除角色方案「'+name+'」。');
       })),
     );
-    libraryBox.append(planFields,planActions); refreshPlans();
-    roles.append(libraryBox);
+    libraryBox.append(element('p','susu-plan-hint','只保存人物设置和 NPC 列表，可跨角色或群聊使用。'),planFields,planActions); refreshPlans();
     const cocActions=element('div','susu-config-actions');
     const cocFile=input('file'); cocFile.accept='.json'; cocFile.hidden=true; cocFile.dataset.cocFile='';
     function importCoc(names) {
@@ -4261,7 +4469,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     pfFooter.append(pfNone,pfFollow,pfSave);
     const roleTools=element('div','susu-config');
     libraryBox.open=true;
-    roleTools.append(importBox,libraryBox,transfer);
+    roleTools.append(transfer,libraryBox,importBox);
     const roleTabs=element('div','studio-tabs');
     for(const [text,target] of [['角色与头像',actorList],['头像框',framePane],['导入与方案',roleTools]]) {
       const tab=button(text,()=>{
@@ -4270,6 +4478,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         framePane.hidden=target!==framePane;
         if(target===framePane) readFrameTarget(true);
         else portraitMotion.clear(rootDocument);
+        if(target===roleTools)runScheme(()=>listSchemes(schemes.value))();
         for(const node of roleTabs.children) node.setAttribute('aria-pressed',String(node===tab));
         panel.scrollTop=0;
       });
@@ -4398,10 +4607,9 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
 #susujji-beauty-v5 .studio-tabs{display:grid;grid-template-columns:none;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:4px;padding:4px;background:#eae8f2;border-radius:13px}
 #susujji-beauty-v5 .studio-tabs button{padding:8px 3px;border-radius:10px;font-weight:600;font-size:13px;color:#6e6984}
 #susujji-beauty-v5 .studio-tabs button[aria-pressed=true]{background:white;color:#493b93;outline:none;box-shadow:0 1px 4px #27184512}
-#susujji-beauty-v5 .susu-live.susu-config-card{background:radial-gradient(circle at 85% 10%,#eee8ff,transparent 63%),linear-gradient(125deg,#fdfdff,#e3f0f9);padding:9px 13px}
+#susujji-beauty-v5 .susu-live.susu-config-card{display:grid;grid-template-columns:minmax(0,1fr);background:radial-gradient(circle at 85% 10%,#eee8ff,transparent 63%),linear-gradient(125deg,#fdfdff,#e3f0f9);padding:9px 13px}
 #susujji-beauty-v5 .susu-live .susu-bubble-sample{background:none;padding:0;min-width:0}
-#susujji-beauty-v5 .susu-live.susu-config-card:not(:has(details[open])){display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:6px;padding:4px 9px}
-#susujji-beauty-v5 .studio-preview-options:not([open]) summary{padding:8px 3px;white-space:nowrap}
+#susujji-beauty-v5 .studio-preview-options summary{padding:6px 0;white-space:nowrap}
 #susujji-beauty-v5 .studio-page{container-type:inline-size}
 @media(min-height:695px){
   #susujji-beauty-v5 .susu-live:not(:has(details[open])){position:sticky;top:102px;z-index:4;box-shadow:0 3px 10px #2924400d}
@@ -4421,20 +4629,25 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
 #susujji-beauty-v5 .studio-canvas .studio-sample{transform:scale(.84);white-space:nowrap;max-width:none;justify-self:center}
 #susujji-beauty-v5 .studio-filters.studio-topics{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:3px}
 #susujji-beauty-v5 .studio-filters.studio-topics:not(.pf-filters) button{flex:1 0 36px;min-width:0;padding:8px 2px;white-space:nowrap}
-#susujji-beauty-v5 .susu-config .susu-narration-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 8px;color:var(--susu-text);cursor:pointer}
-#susujji-beauty-v5 .susu-config .susu-narration-toggle input[type=checkbox]{appearance:none;flex:none;width:36px;height:22px;min-height:0;margin:0;padding:3px;border:0;border-radius:12px;background:#858594;cursor:pointer}
-#susujji-beauty-v5 .susu-config .susu-narration-toggle input:checked{background:var(--susu-accent)}
-#susujji-beauty-v5 .susu-narration-toggle input::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
-#susujji-beauty-v5 .susu-narration-toggle input:checked::before{transform:translateX(14px)}
+#susujji-beauty-v5 .susu-config .susu-chat-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 8px;color:var(--susu-text);cursor:pointer}
+#susujji-beauty-v5 .susu-config .susu-chat-toggle input[type=checkbox]{appearance:none;flex:none;width:36px;height:22px;min-height:0;margin:0;padding:3px;border:0;border-radius:12px;background:#858594;cursor:pointer}
+#susujji-beauty-v5 .susu-config .susu-chat-toggle input:checked{background:var(--susu-accent)}
+#susujji-beauty-v5 .susu-chat-toggle input::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
+#susujji-beauty-v5 .susu-chat-toggle input:checked::before{transform:translateX(14px)}
 #susujji-beauty-v5 .susu-config-actions.susu-floor-range{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;margin:13px 0 5px}
 #susujji-beauty-v5 .susu-floor-range label{display:grid;min-width:0;gap:4px}
 #susujji-beauty-v5 .susu-floor-range input{width:100%;min-width:0;box-sizing:border-box;min-height:36px}
+#susujji-beauty-v5 .susu-plan-hint{margin:0;color:var(--susu-muted);font-size:12px;line-height:1.6}
+#susujji-beauty-v5 .susu-plan-files{margin-top:14px;padding-top:10px;border-top:1px solid var(--susu-line);font-size:13px}
+#susujji-beauty-v5 .susu-plan-files summary{cursor:pointer;color:var(--susu-accent)}
 #susujji-beauty-v5 .studio-topics button{flex:none;white-space:nowrap}
 #susujji-beauty-v5 .susu-shell-title-row .susu-power{border:0;background:#ecebf1;color:#666277;border-radius:16px;display:flex;align-items:center;gap:6px;font-size:12px;padding:5px 10px;cursor:pointer}
 #susujji-beauty-v5 .susu-power::before{content:"";width:8px;height:8px;background:currentColor;border-radius:50%}
 #susujji-beauty-v5 .susu-power[aria-checked=true]{color:#226553;background:#e0f5e9}
-#susujji-beauty-v5 .susu-live .susu-sample-length{background:#fffc;border:1px solid #7768a533;color:#5743ab;border-radius:9px;font-size:12px;padding:6px;cursor:pointer}
-#susujji-beauty-v5 .susu-live:has(details[open]) .susu-sample-length{float:right}
+#susujji-beauty-v5 .susu-live .susu-sample-length{display:flex;justify-self:center;gap:2px;padding:3px;margin-top:5px;border-radius:20px;background:#6452a510}
+#susujji-beauty-v5 .susu-live .susu-sample-length button[aria-pressed]{background:transparent;box-shadow:none;border:0;color:#625b80;border-radius:16px;font:600 12px/1.4 system-ui;padding:6px 18px;cursor:pointer}
+#susujji-beauty-v5 .susu-live .susu-sample-length button[aria-pressed=true]{background:#6551b523;color:#49379b}
+#susujji-beauty-v5 .susu-live .susu-sample-length button:not(:focus-visible){outline:none}
 #susujji-beauty-v5 .susu-live.susu-config-card:has([data-length=long]){position:static}
 #susujji-beauty-v5 .studio-shell .studio-page .studio-gallery .studio-tile[aria-pressed=true] .studio-caption::after{z-index:3}
 #susujji-beauty-v5 .studio-tile[hidden]{display:none!important}
@@ -5270,7 +5483,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         const last = index === shortSegments.length - 1;
         const body=segment.map(renderPhoneInline).join('').trim();
         return fill(UI.phone[1], [
-          attribute(node, 'side'), index === 0 ? attribute(node, 'name') : '',
+          attribute(node, 'side'), attribute(node, 'name'),
           raw(body),
           last ? attribute(quote, 'name') : '', raw(last && quote ? renderPhoneChildren(quote) : ''),
         ]);
@@ -7122,11 +7335,32 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       if(slot && !slot.querySelector('iframe'))createCardFrame(slot,source.value);
     }
   }
+  function syncBubbleTextLimit(limit){
+    if(bubbleTextLimit===limit)return;
+    bubbleTextLimit=limit;
+    // Re-split from source, including the original rich text behind prose slots.
+    for(const [frame,load] of [...state.frames]){
+      const source=state.sources.get(frame),doc=state.frameDocuments.get(frame);
+      if(source?.prose){
+        const slot=frame.parentElement;
+        releaseChatFrame(frame,load);
+        if(slot)restoreProse(slot);
+      }else if(state.documents.get(doc)?.kind==='phone'){
+        if(source===undefined)releaseChatFrame(frame,load);
+        else {
+          releaseFrameDocument(frame);
+          delete doc.documentElement.dataset.susujjiRendered;
+          renderFrame(frame);
+        }
+      }
+    }
+  }
   function scanFrames(){
     if(!rendererActive || state.destroyed)return;
     syncImageChat();
     const rows=syncFloorWindow();
-    const {joined,appearance:{layout:{fullBubbles,userBubbles}}}=chatProfile();
+    const {joined,appearance:{layout:{fullBubbles,userBubbles,textLimit}}}=chatProfile();
+    syncBubbleTextLimit(textLimit);
     for(const row of rows){
       const user=row.getAttribute('is_user')==='true';
       mountFloorSources(row);
