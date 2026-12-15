@@ -2261,6 +2261,9 @@ export function startBubbleRenderer() {
       joined:data.joined===true,
       theme:object(data.theme ?? initialTheme), appearance:cleanAppearance({...sharedCast(scope,data.appearance),layout:data.appearance?.layout}),heading:cleanChatHeading(data.heading),
       rules:object(data.rules), worldbook:string(data.worldbook,240), groupWorldbooks:object(data.groupWorldbooks),
+      // Before 1.15.1 both operations shared a binding. An explicit empty binding stays empty.
+      stickerWorldbook:string(data.stickerWorldbook ?? data.worldbook,240),
+      groupStickerWorldbooks:object(data.groupStickerWorldbooks ?? data.groupWorldbooks),
     };
   }
   function saveProfile(scope, patch) {
@@ -3137,7 +3140,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   }
   function combinedStickers(rules,external){
     if(!external){
-      const scope=currentScope(),book=activeWorldbook(chatProfile(scope),scope);
+      const scope=currentScope(),book=activeStickerBook(chatProfile(scope),scope);
       external=book && bookStickers.key===stickerScopeKey(scope,book)?bookStickers.links:[];
     }
     return new Map([...external,...stickerTable(rules.stickers)]);
@@ -3160,14 +3163,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   // template lets people maintain additional links in the worldbook itself.
   function patchStickerEntries(entries,rules,mode){
     const out=entries.slice(),find=name=>out.findIndex(row=>row.name===name);
-    const p=managedRuleIndex(out),main=out[p];
-    if(!main)throw Error('未找到输出规则，请在「输出格式」重新写入世界书。');
     const i=out.findIndex(ownsStickerList),list=out[i];
     const disable=mode==='disable';
-    if(!disable && !main.enabled)throw Error('世界书输出规则已停用，请先检查世界书。');
-    if(!disable && oldStickerSuffix.test(main.content)){
-      out[p]={...main,content:main.content.replace(oldStickerSuffix,'')};
-    }
     if(!disable && find(stickerDataTitle)<0){
       const data=constantEntry(nextBookUid(out),stickerDataTitle,
         '# 保持此条目关闭。每行填写 名称--图片直链，保存世界书后自动更新名录。\n# 这里的表情与插件本地库合并，同名优先使用本地链接。',100);
@@ -3199,32 +3196,39 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     bookStickers={key:stickerScopeKey(scope,book),links:mode==='disable'?new Map():links};
     return {count:table.size,extra:links.size,paused:active && !list.enabled,unsafe:rows.some(row=>row.name===stickerDataTitle && row.enabled)};
   }
-  async function syncStickerBook(scope){
+  async function syncStickerBook(scope,mode='sync'){
     if(worldWriteBusy)throw Error('世界书正在更新，请稍后重试。');
-    const profile=chatProfile(scope),book=activeWorldbook(profile,scope),api=worldApi();
-    if(!book)throw Error('请先写入世界书。');
+    if(!scope.ready)throw Error('请先进入一个角色聊天或群聊。');
+    const profile=chatProfile(scope),previous=activeStickerBook(profile,scope),api=worldApi();
+    if(mode!=='publish' && !previous)throw Error('请先写入表情包名录。');
     if(!api.read || !api.update)throw Error('请检查酒馆助手的世界书接口。');
     const check=()=>{
       assertWorldScope(scope);
-      if(state.destroyed || currentScope().chatId!==scope.chatId || activeWorldbook(chatProfile(scope),scope)!==book)
+      if(currentScope().chatId!==scope.chatId || activeStickerBook(chatProfile(scope),scope)!==previous)
         throw Error('聊天或世界书已切换，请重新打开设置。');
     };
     worldWriteBusy=true;
     try{
       check();
-      if(await currentWorldbook(api,scope)!==book)throw Error('绑定的世界书已改变，请点「更新世界书」写入当前绑定的书。');
+      const book=await currentWorldbook(api,scope,mode==='disable'?previous:'');
       check();
+      if(mode==='sync' && book!==previous)throw Error('绑定的世界书已改变，请点「保存并更新名录」同步到当前绑定的书。');
       let rows=await api.read(book);
       check();
-      if(patchStickerEntries(rows,profile.rules,'sync')!==rows){
+      if(patchStickerEntries(rows,profile.rules,mode)!==rows){
         await api.update(book,current=>{
           check();
-          return patchStickerEntries(current,profile.rules,'sync');
+          return patchStickerEntries(current,profile.rules,mode);
         });
         rows=await api.read(book);
         check();
       }
-      return acceptStickerEntries(scope,book,rows,profile.rules,'sync');
+      const result=acceptStickerEntries(scope,book,rows,profile.rules,mode);
+      if(mode!=='sync'){
+        const binding=mode==='disable'?'':book;
+        saveProfile(scope,bookBinding(scope,chatProfile(scope),binding,'stickers'));
+      }
+      return {book,...result,previous:previous!==book?previous:''};
     }finally{worldWriteBusy=false;}
   }
 
@@ -3431,32 +3435,37 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       if(disable && !previous)throw Error('尚未写入世界书规则。');
       const book=await currentWorldbook(api,scope,disable?previous:'');
       assertWorldScope(scope);
-      const mode=disable?'disable':'publish';
+      const prompt=content.replace(oldStickerSuffix,'');
       await api.update(book,entries=>{
         assertWorldScope(scope);
         const index=managedRuleIndex(entries),existing=entries[index];
         const next=entries.slice();
         if(disable && !existing)throw Error('未找到本插件的输出规则。');
-        if(existing)next[index]=disable?{...existing,enabled:false}:{...existing,...constantEntry(existing.uid,managedBookEntry,content)};
-        else next.push(constantEntry(nextBookUid(entries),managedBookEntry,content));
-        return patchStickerEntries(next,profile.rules,mode);
+        if(existing)next[index]=disable?{...existing,enabled:false}:{...existing,...constantEntry(existing.uid,managedBookEntry,prompt)};
+        else next.push(constantEntry(nextBookUid(entries),managedBookEntry,prompt));
+        return next;
       });
       const rows=await api.read(book),entry=rows[managedRuleIndex(rows)];
       assertWorldScope(scope);
-      if(!entry || (disable?entry.enabled:!entry.enabled || entry.content!==content.replace(oldStickerSuffix,'')))throw Error('未能核实世界书更新，请重试。');
-      const stickers=acceptStickerEntries(scope,book,rows,profile.rules,mode);
-      // Read the current local copy to preserve changes made while the worldbook API was busy.
+      if(!entry || (disable?entry.enabled:!entry.enabled || entry.content!==prompt))throw Error('未能核实世界书更新，请重试。');
       const latest=chatProfile(scope);
-      const patch={rules:{...latest.rules,enabled:false}};
-      if(scope.group) {
-        const groupWorldbooks={...latest.groupWorldbooks};
-        const chatKey='chat:'+scope.chatId;
-        if(disable) delete groupWorldbooks[chatKey]; else groupWorldbooks[chatKey]=book;
-        patch.groupWorldbooks=groupWorldbooks;
-      } else patch.worldbook=disable?'':book;
-      saveProfile(scope,patch);
-      return {book,...stickers,previous:previous!==book?previous:''};
+      saveProfile(scope,{
+        ...bookBinding(scope,latest,disable?'':book,'rules'),
+        rules:{...latest.rules,enabled:false},
+      });
+      return {book,previous:previous!==book?previous:''};
     } finally { worldWriteBusy=false; }
+  }
+  function bookBinding(scope,profile,book,kind){
+    const stickers=kind==='stickers';
+    if(!scope.group)return stickers?{stickerWorldbook:book}:{worldbook:book};
+    const field=stickers?'groupStickerWorldbooks':'groupWorldbooks';
+    const bindings={...profile[field]},key='chat:'+scope.chatId;
+    if(book)bindings[key]=book;else delete bindings[key];
+    return {[field]:bindings};
+  }
+  function activeStickerBook(profile,scope){
+    return scope.group ? string(profile.groupStickerWorldbooks['chat:'+scope.chatId],240) : profile.stickerWorldbook;
   }
   function activeWorldbook(profile,scope) {
     return scope.group ? string(profile.groupWorldbooks['chat:'+scope.chatId],240) : profile.worldbook;
@@ -5008,8 +5017,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     }
     return table;
   }
-  function partyContent(rules){
-    const names=stickerListContent(stickerTable(rules.stickers));
+  function partyContent(rules,stickerBook){
+    const names=stickerBook?'':stickerListContent(stickerTable(rules.stickers));
     return (rules.partyPrompt || partyDefault).replace(oldStickerSuffix,'')+(names?'\n'+names:'');
   }
   async function readStickerBooks(scope){
@@ -5054,7 +5063,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     let stickerStatus={key:'',text:''};
     function showSync(scope,book,result,error){
       const key=stickerScopeKey(scope,book),current=currentScope();
-      if(state.destroyed || key!==stickerScopeKey(current,activeWorldbook(chatProfile(current),current)))return;
+      if(state.destroyed || key!==stickerScopeKey(current,activeStickerBook(chatProfile(current),current)))return;
       const text=error?'名录未同步 · '+error.message:
         '「'+book+'」'+(result.count?'已同步 '+result.count+' 个名称':'无可用表情，名录未启用')+
         (result.extra?' · 世界书链接 '+result.extra+' 个':'')+
@@ -5065,7 +5074,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       refresh();
     }
     async function updateNames(scope){
-      const book=activeWorldbook(chatProfile(scope),scope);
+      const book=activeStickerBook(chatProfile(scope),scope);
       if(!book)return;
       host.clearTimeout(stickerTimer);
       let result;
@@ -5075,13 +5084,13 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       return true;
     }
     function scheduleNames(changedBook){
-      const scope=currentScope(),book=activeWorldbook(chatProfile(scope),scope);
+      const scope=currentScope(),book=activeStickerBook(chatProfile(scope),scope);
       if(!book || !scope.ready || state.destroyed || !rendererActive)return;
       if(typeof changedBook==='string' && changedBook!==book)return;
       host.clearTimeout(stickerTimer);
       stickerTimer=host.setTimeout(()=>{
         const current=currentScope();
-        if(state.destroyed || !rendererActive || stickerScopeKey(scope,book)!==stickerScopeKey(current,activeWorldbook(chatProfile(current),current)))return;
+        if(state.destroyed || !rendererActive || stickerScopeKey(scope,book)!==stickerScopeKey(current,activeStickerBook(chatProfile(current),current)))return;
         if(worldWriteBusy){scheduleNames();return;}
         updateNames(scope);
       },650);
@@ -5092,13 +5101,14 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     }
     function refresh(force=false){
       const scope=currentScope(),profile=chatProfile(scope),rules=profile.rules;
-      const book=activeWorldbook(profile,scope),content=book?'':partyContent(rules);
+      const book=activeWorldbook(profile,scope),stickerBook=activeStickerBook(profile,scope);
+      const content=book?'':partyContent(rules,stickerBook);
       const signature=JSON.stringify([scope.key,scope.chatId,scope.ready,rendererActive,book,rules.enabled,content]);
       if(force || last!==signature){
         try{
           if(last || release)clear();
           const inject=typeof injectPrompts==='function'?injectPrompts:host.TavernHelper?.injectPrompts;
-          if(book)status='当前使用世界书 · '+book+'。表情名自动同步，改提示词后请点「更新世界书」。';
+          if(book)status='当前使用世界书 · '+book+'。改提示词后请点「更新世界书」。';
           else if(!rendererActive)status='气泡已关闭，临时注入已暂停。';
           else if(!rules.enabled)status='临时注入已关闭。';
           else if(!scope.ready)status='进入聊天后生效。';
@@ -5111,7 +5121,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
           last=signature;
         }catch(e){status='更新注入失败，'+e.message;last='';}
       }
-      panelSync?.(status,book,rules);
+      panelSync?.(status,book,rules,stickerBook);
     }
     function attach(panel,close){
       const scope=currentScope(),{rules}=chatProfile(scope);
@@ -5160,14 +5170,13 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       enabled.onchange=()=>{try{save({enabled:enabled.checked});}catch(e){note.textContent=e.message;refresh();}};
       async function publishRules(){
         const result=await applyWorldbook(scope,chatProfile(scope).rules.partyPrompt || partyDefault);
-        showSync(scope,result.book,result);
-        note.textContent='已更新「'+result.book+'」的输出规则和表情包名录。'+(result.previous?'原书「'+result.previous+'」未修改。如仍绑定，请停用其中的旧规则以免重复。':'');
+        note.textContent='已更新「'+result.book+'」的输出规则。'+(result.previous?'原书「'+result.previous+'」未修改。如仍绑定，请停用其中的旧规则以免重复。':'');
       }
       const push=button('写入世界书',async()=>{savePrompt();await publishRules();},true);
       const stop=button('停用世界书规则',async()=>{
         await applyWorldbook(scope,'',true);
         phoneUi.sync();refreshPicker?.();
-        note.textContent='已停用本插件写入的输出规则和表情包名录。';
+        note.textContent='已停用本插件写入的输出规则，表情包名录不受影响。';
       });
       const world=actions(),editor=actions(),tools=actions();
       world.append(push,stop);
@@ -5271,21 +5280,31 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       refreshPicker=()=>{if(!stickers.hidden)renderPicker();};
       const syncHint=el('p','susu-config-status'),syncActions=actions();
       syncHint.role='status';
-      function saveLibrary(includePrompt=false){
+      function saveLibrary(){
         if(worldWriteBusy)throw Error('世界书正在更新，请稍后再保存。');
         stickerTable(library.value,true);
         if(!size.value || !size.checkValidity())throw Error('请输入 40–240 之间的整数。');
-        save({stickers:library.value,stickerSize:Number(size.value),...(includePrompt?{partyPrompt:promptText()}:{})});
+        save({stickers:library.value,stickerSize:Number(size.value)});
         note.textContent='已保存到本地。';
       }
-      const writeBoth=button('保存并写入规则和名录',async()=>{
-        saveLibrary(true);
-        await publishRules();
-      });
+      const writeNames=button('保存并写入名录',async()=>{
+        saveLibrary();
+        host.clearTimeout(stickerTimer);
+        const result=await syncStickerBook(scope,'publish');
+        showSync(scope,result.book,result);
+        note.textContent='已同步表情包，聊天规则未改动。'+(result.previous?'原书「'+result.previous+'」中的名录未修改。':'');
+      },true);
       const retry=button('重新同步名录',async()=>{
         if(await updateNames(scope))note.textContent='已按保存的链接库同步。';
       });
-      syncActions.append(writeBoth,retry);
+      const stopNames=button('停用名录',async()=>{
+        host.clearTimeout(stickerTimer);
+        await syncStickerBook(scope,'disable');
+        stickerStatus={key:'',text:''};
+        phoneUi.sync();refreshPicker?.();
+        note.textContent='已停用表情包名录并停止自动同步，聊天规则未改动。';
+      });
+      syncActions.append(writeNames,retry,stopNames);
       libActions.append(button('读取通用版世界书',async()=>{
         const incoming=await readStickerBooks(scope),current=stickerTable(library.value,true);
         let added=0;
@@ -5293,7 +5312,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         recount();note.textContent='新增 '+added+' 条，已保留同名本地项。请保存链接库。';
       }),button('保存链接库',async()=>{
         saveLibrary();
-        if(!isWorldMode(chatProfile(scope),scope)){renderPicker();return;}
+        if(!activeStickerBook(chatProfile(scope),scope)){renderPicker();return;}
         note.textContent='已保存到本地，正在同步名录…';
         if(await updateNames(scope))note.textContent='已保存并同步表情包名称。';
         else{renderPicker();note.textContent='本地已保存。世界书同步失败，请查看上方提示后重试。';}
@@ -5311,14 +5330,15 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       }
       stickers.hidden=true;
       modules.append(tabs,output,stickers);
-      panelSync=(status,book,saved)=>{
+      panelSync=(status,book,saved,stickerBook)=>{
         info.textContent=status;enabled.checked=!!saved.enabled && !book;enabled.disabled=!!book;
         stop.hidden=!book;push.textContent=book?'更新世界书':'写入世界书';
-        writeBoth.textContent=book?'保存并更新规则和名录':'保存并写入规则和名录';retry.hidden=!book;
-        const known=book && stickerStatus.key===stickerScopeKey(scope,book);
+        writeNames.textContent=stickerBook?'保存并更新名录':'保存并写入名录';
+        retry.hidden=stopNames.hidden=!stickerBook;
+        const known=stickerBook && stickerStatus.key===stickerScopeKey(scope,stickerBook);
         syncHint.dataset.error=String(!!known && !!stickerStatus.error);
-        syncHint.textContent=known?stickerStatus.text:book?'保存后自动同步名称到「'+book+'」。':
-          '将输出规则和名录写入当前角色已绑定的世界书，群聊使用本聊天绑定的书。写入成功后关闭临时注入。';
+        syncHint.textContent=known?stickerStatus.text:stickerBook?'保存后自动同步名称到「'+stickerBook+'」。':
+          '只同步表情包到当前角色或群聊已绑定的世界书，不写入聊天规则，不改变临时注入开关。';
       };
       mountNavigation({panel,pages:{beauty,modules,roles,layout},title:header.querySelector('[data-susu-title]'),back:header.querySelector('[data-susu-back]')},close,phoneUi,refresh);
       refresh();
