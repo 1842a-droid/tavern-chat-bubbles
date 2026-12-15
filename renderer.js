@@ -64,7 +64,7 @@ export function startBubbleRenderer() {
       if(saved&&typeof saved==='object'&&!Array.isArray(saved))effectColors[name]=colourProfile(saved,name);
     }
     effectColors[effect]??=colourProfile(data,effect);
-    return { ...effectColors[effect], effectColors, style: ['original', 'wechat', 'ios', 'round', 'softrect'].includes(data.style) ? data.style : 'original', effect, paint:cleanThemePaint(data), finish:finishOf(data.finish), font:fontChoice(data.font), ornament:ornamentName(data.ornament), floating:data.floating===true, gradientEffect: ['glimmer','mist','flow','dawn'].includes(data.gradientEffect) ? data.gradientEffect : 'glimmer', redpacket: ['jellyfish', 'dumpling'].includes(data.redpacket) ? 'dumpling' : 'classic' };
+    return { ...effectColors[effect], effectColors, style: ['original', 'wechat', 'ios', 'round', 'softrect'].includes(data.style) ? data.style : 'original', effect, colorway:colorwayName(data.colorway), paint:cleanThemePaint(data), finish:finishOf(data.finish), font:fontChoice(data.font), ornament:ornamentName(data.ornament), floating:data.floating===true, gradientEffect: ['glimmer','mist','flow','dawn'].includes(data.gradientEffect) ? data.gradientEffect : 'glimmer', redpacket: ['jellyfish', 'dumpling'].includes(data.redpacket) ? 'dumpling' : 'classic' };
   }
   function effectPalette(effect){return effect==='solid'?palette:effect==='glimmer'?glimmerPalette:effect==='flow'?flowPalette:effect==='glass'?glassPalette:effect==='bubble'?bubblePalette:['mist','dawn'].includes(effect)?airyPalette:pastelPalette;}
   function presetPalette(effect){
@@ -81,15 +81,6 @@ export function startBubbleRenderer() {
   }
   function effectColour(theme,field){const key=selectedPreset(theme,field);return key?effectPalette(theme.effect)[key]:theme[field];}
   function effectAccent(theme,field){const key=selectedPreset(theme,field);if(theme.effect==='flow')return key==='white'?'#F1F2F4':key==='gray'?'#DADCDE':flowPartner(effectColour(theme,field));return ['mist','dawn'].includes(theme.effect)&&key&&!['black','white','gray'].includes(key)?effectColour(theme,field):key&&palette[key]||effectColour(theme,field);}
-  function foreground(hex) {
-    const [r, g, b] = hex.slice(1).match(/../g).map(c => parseInt(c, 16));
-    return (r * 299 + g * 587 + b * 114) / 1000 >= 150 ? '#000000' : '#FFFFFF';
-  }
-  function mixColour(hex, target, amount) {
-    const source = hex.slice(1).match(/../g).map(value => parseInt(value,16));
-    const destination = target.slice(1).match(/../g).map(value => parseInt(value,16));
-    return '#'+source.map((value,index)=>Math.round(value+(destination[index]-value)*amount).toString(16).padStart(2,'0')).join('').toUpperCase();
-  }
   function withAlpha(hex, alpha) { return hex + alpha; }
   function flowPartner(hex){
     const [r,g,b]=hex.slice(1).match(/../g).map(value=>parseInt(value,16)/255);
@@ -227,8 +218,8 @@ export function startBubbleRenderer() {
   function apply(document, theme = read()) {
     const previewFrame=document.defaultView?.frameElement;
     if (previewFrame?.hasAttribute('data-preview-side') && previewFrame.dataset.previewMode!=='applied') theme=editorTheme();
-    let phoneStyle=document.getElementById('susu-phone-css-v5');
-    if(!phoneStyle){phoneStyle=document.createElement('style');phoneStyle.id='susu-phone-css-v5';document.head.append(phoneStyle);}
+    let phoneStyle=document.getElementById('tcb-phone-css-v5');
+    if(!phoneStyle){phoneStyle=document.createElement('style');phoneStyle.id='tcb-phone-css-v5';document.head.append(phoneStyle);}
     if(phoneStyle.textContent!==css+profileCss+ornamentCss+studioCss+portraitCss+labelCss+finishCss)phoneStyle.textContent=css+profileCss+ornamentCss+studioCss+portraitCss+labelCss+finishCss;
     const hostText = host.getComputedStyle(rootDocument.documentElement).getPropertyValue('--SmartThemeBodyColor').trim() || host.getComputedStyle(rootDocument.body).color || '#1C1C1E';
     const transparentForeground = hostThemeForeground();
@@ -256,11 +247,16 @@ export function startBubbleRenderer() {
     group(document,profile,scope);
     decorateChatRows(document,profile,scope);
     updateChatHeading(document,profile.heading);
+    const artwork=new Map();
     for(const row of document.querySelectorAll('.ios-msg')) {
       const appearance=rowPaint.get(row);
       if(!appearance) continue;
       const {assigned}=appearance;
-      const paint={...(assigned ? {} : appearance.paint),...Object.fromEntries(Object.entries((assigned || theme).paint || {}).filter(([,value])=>value))};
+      const paint=assigned ? {} : {...appearance.paint};
+      if(theme.colorway)delete paint.bg;
+      for(const [key,value] of Object.entries((assigned || theme).paint || {})){
+        if(value)paint[key]=value;
+      }
       const side=row.classList.contains('ios-right')?'owner':'recv';
       const roleHex=normalize(paint.bg);
       const effectiveTheme=assigned || theme;
@@ -288,7 +284,10 @@ export function startBubbleRenderer() {
       const cssPaint=!decorated && Boolean(paint.bg && !roleHex || paint.border || paint.borderStyle || paint.borderWidth || paint.radius);
       row.classList.toggle('susu-decorated',decorated);
       row.dataset.art=ornament;
-      const presetRadius=studioById.get(ornament)?.colors[6];
+      const skin=studioById.get(ornament);
+      const colorway=skin && colorwayName(effectiveTheme.colorway);
+      if(colorway)artwork.set(ornament+'/'+colorway,paletteArtwork(skin,colorway));
+      const presetRadius=skin?.colors[6];
       const radius=paint.radius && paint.radius!==presetRadius ? paint.radius : '';
       for(const bubble of row.querySelectorAll('.susu-plain')) {
         bubble.classList.toggle('susu-custom-paint',cssPaint);
@@ -298,9 +297,20 @@ export function startBubbleRenderer() {
           if(value && !(cutFrames.has(ornament) && prop.startsWith('border'))) bubble.style.setProperty(prop,value,'important'); else bubble.style.removeProperty(prop);
         }
         applyFinish(bubble,finish,cutFrames.has(ornament));
+        if(colorway) bubble.dataset.tcbPalette=colorway; else delete bubble.dataset.tcbPalette;
         if(decorated) bubble.dataset.susuOrnament=ornament; else delete bubble.dataset.susuOrnament;
       }
     }
+    let artStyle=document.getElementById('tcb-palette-art');
+    if(artwork.size){
+      if(!artStyle){
+        artStyle=document.createElement('style');
+        artStyle.id='tcb-palette-art';
+        phoneStyle.after(artStyle);
+      }
+      const rules=[...artwork.values()].join('\n');
+      if(artStyle.textContent!==rules)artStyle.textContent=rules;
+    } else artStyle?.remove();
     applyChatFonts(document);
     alignBubbleGeometry(document);
     drawShapes(document);
@@ -433,14 +443,11 @@ export function startBubbleRenderer() {
     }
   }
   function sync() {
-    const activeTheme = read(), theme=editorTheme();
+    const activeTheme = read();
     for (const document of documents.keys()) {
       if (document.defaultView?.frameElement?.isConnected === false) { unmount(document); continue; }
       apply(document,activeTheme);
     }
-    if (!panel?.isConnected) return;
-    const draftControl=panel.querySelector('[data-susu-theme-draft]');
-    if(draftControl) draftControl.checked=Boolean(draftTheme);
   }
   function save(patch,reset=false) {
     const current=editorTheme(),effect=effects.includes(patch.effect)?patch.effect:current.effect;
@@ -452,15 +459,14 @@ export function startBubbleRenderer() {
     if(['glimmer','mist','flow','dawn'].includes(theme.effect))theme.gradientEffect=theme.effect;
     if (draftTheme) {
       draftTheme=theme;
-      const previewMode=panel?.querySelector('[data-susu-preview-mode]');
       const previewFrame=panel?.querySelector('[data-preview-side="actor"]');
-      if(previewMode && previewFrame) { previewMode.value='draft'; previewFrame.dataset.previewMode='draft'; }
+      if(previewFrame) previewFrame.dataset.previewMode='draft';
     } else try { saveProfile(currentScope(),{theme}); } catch (error) { host.alert(error.message); }
     sync();
   }
   function mount(document, preview = false) {
-    let phoneStyle=document.getElementById('susu-phone-css-v5');
-    if(!phoneStyle){phoneStyle=document.createElement('style');phoneStyle.id='susu-phone-css-v5';document.head.append(phoneStyle);}
+    let phoneStyle=document.getElementById('tcb-phone-css-v5');
+    if(!phoneStyle){phoneStyle=document.createElement('style');phoneStyle.id='tcb-phone-css-v5';document.head.append(phoneStyle);}
     if(phoneStyle.textContent!==css+profileCss+ornamentCss+studioCss+portraitCss+labelCss+finishCss)phoneStyle.textContent=css+profileCss+ornamentCss+studioCss+portraitCss+labelCss+finishCss;
     document.querySelectorAll('.ios-color-panel').forEach(node => node.remove());
     // Replace the disclosure itself, so neither pointer nor keyboard can open settings from a title.
@@ -523,49 +529,49 @@ export function startBubbleRenderer() {
     closePanel();
     panel = rootDocument.createElement('dialog');
     panelScope=currentScope().key;
-    panel.id = 'susujji-beauty-v5';
+    panel.id = 'tcb-settings-panel';
     panel.innerHTML = `<style>
-#susujji-beauty-v5{box-sizing:border-box;width:min(560px,94vw);max-height:90vh;overflow:auto;padding:22px;border:1px solid #ddd;border-radius:18px;background:#faf9f6;color:#282828;font:14px/1.6 system-ui,sans-serif;box-shadow:0 18px 70px #0004;color-scheme:light}
-#susujji-beauty-v5::backdrop{background:#0005}#susujji-beauty-v5 *{box-sizing:border-box}#susujji-beauty-v5 h2{font-size:20px;margin:0}#susujji-beauty-v5 h3{font-size:14px;margin:18px 0 9px}#susujji-beauty-v5 p{margin:6px 0 14px;color:#757575;font-size:12px}#susujji-beauty-v5 button{font:inherit;cursor:pointer;color:#333;border:1px solid #ddd;background:white;border-radius:9px;padding:7px 10px}#susujji-beauty-v5 button[aria-pressed=true]{border-color:#52665a;outline:2px solid #52665a;outline-offset:2px}#susujji-beauty-v5 .susu-styles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}#susujji-beauty-v5 .susu-mini{display:block;background:#dce8df;height:22px;width:75%;margin:8px auto 10px;border-radius:15px 15px 5px 15px}#susujji-beauty-v5 [data-style=wechat] .susu-mini{border-radius:4px}#susujji-beauty-v5 [data-style=ios] .susu-mini{border-radius:18px}#susujji-beauty-v5 [data-style=round] .susu-mini{border-radius:999px}#susujji-beauty-v5 [data-style=softrect] .susu-mini{border-radius:10px}#susujji-beauty-v5 .susu-colors{display:flex;gap:9px;flex-wrap:wrap;padding:4px}#susujji-beauty-v5 .susu-colors button{width:27px;height:27px;border-radius:50%;padding:0;border-color:#0002}#susujji-beauty-v5 details{margin-top:10px}#susujji-beauty-v5 summary{cursor:pointer;font-size:12px;color:#666}#susujji-beauty-v5 .susu-custom{display:flex;align-items:center;gap:10px;padding:10px 0}#susujji-beauty-v5 input[type=color]{width:42px;height:32px;border:0;padding:0;cursor:pointer;background:none}#susujji-beauty-v5 input[type=text]{width:105px;background:white;border:1px solid #ddd;color:#222;border-radius:7px;padding:7px;font:13px monospace}#susujji-beauty-v5 .susu-preview{background:#f0f0f2;border-radius:12px;padding:12px;margin-top:12px}#susujji-beauty-v5 iframe{width:100%;height:300px;border:0;display:block}#susujji-beauty-v5 footer{display:flex;justify-content:space-between;gap:14px;margin-top:17px}#susujji-beauty-v5 .susu-done{background:#52665a;color:white;border-color:#52665a}
+#tcb-settings-panel{box-sizing:border-box;width:min(560px,94vw);max-height:90vh;overflow:auto;padding:22px;border:1px solid #ddd;border-radius:18px;background:#faf9f6;color:#282828;font:14px/1.6 system-ui,sans-serif;box-shadow:0 18px 70px #0004;color-scheme:light}
+#tcb-settings-panel::backdrop{background:#0005}#tcb-settings-panel *{box-sizing:border-box}#tcb-settings-panel h2{font-size:20px;margin:0}#tcb-settings-panel h3{font-size:14px;margin:18px 0 9px}#tcb-settings-panel p{margin:6px 0 14px;color:#757575;font-size:12px}#tcb-settings-panel button{font:inherit;cursor:pointer;color:#333;border:1px solid #ddd;background:white;border-radius:9px;padding:7px 10px}#tcb-settings-panel button[aria-pressed=true]{border-color:#52665a;outline:2px solid #52665a;outline-offset:2px}#tcb-settings-panel .susu-styles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}#tcb-settings-panel .susu-mini{display:block;background:#dce8df;height:22px;width:75%;margin:8px auto 10px;border-radius:15px 15px 5px 15px}#tcb-settings-panel [data-style=wechat] .susu-mini{border-radius:4px}#tcb-settings-panel [data-style=ios] .susu-mini{border-radius:18px}#tcb-settings-panel [data-style=round] .susu-mini{border-radius:999px}#tcb-settings-panel [data-style=softrect] .susu-mini{border-radius:10px}#tcb-settings-panel .susu-colors{display:flex;gap:9px;flex-wrap:wrap;padding:4px}#tcb-settings-panel .susu-colors button{width:27px;height:27px;border-radius:50%;padding:0;border-color:#0002}#tcb-settings-panel details{margin-top:10px}#tcb-settings-panel summary{cursor:pointer;font-size:12px;color:#666}#tcb-settings-panel .susu-custom{display:flex;align-items:center;gap:10px;padding:10px 0}#tcb-settings-panel input[type=color]{width:42px;height:32px;border:0;padding:0;cursor:pointer;background:none}#tcb-settings-panel input[type=text]{width:105px;background:white;border:1px solid #ddd;color:#222;border-radius:7px;padding:7px;font:13px monospace}#tcb-settings-panel .susu-preview{background:#f0f0f2;border-radius:12px;padding:12px;margin-top:12px}#tcb-settings-panel iframe{width:100%;height:300px;border:0;display:block}#tcb-settings-panel footer{display:flex;justify-content:space-between;gap:14px;margin-top:17px}#tcb-settings-panel .susu-done{background:#52665a;color:white;border-color:#52665a}
  </style><h2>聊天气泡</h2><h3>气泡样式</h3><div class="susu-styles"></div><h3>气泡效果</h3><div class="susu-effects"></div><div class="susu-pickers"></div><footer><button type="button" data-reset>恢复默认</button><button type="button" class="susu-done" data-close>完成</button></footer>`;
     panel.querySelector('style').textContent += `
-#susujji-beauty-v5 .susu-packet-choice{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:8px 4px;font-size:12px}
-#susujji-beauty-v5 .susu-effects{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-#susujji-beauty-v5 .susu-effect-choice{display:flex;align-items:center;gap:10px;min-height:50px;text-align:left}
-#susujji-beauty-v5 .susu-effect-mini{display:block;position:relative;width:64px;height:28px;flex:none;border:1px solid #0000000d;border-radius:16px 16px 5px 16px;background:#F8EDEF;box-shadow:0 4px 12px #7d56731a}
-#susujji-beauty-v5 .susu-effect-mini.glimmer{background:linear-gradient(180deg,#AC2F3E,#A22C3A 55%,#922835);box-shadow:0 1px 3px #39394318;border-color:#a8abb64d}
-#susujji-beauty-v5 .susu-effect-mini.mist{background:radial-gradient(ellipse at 92% 94%,#FEF6F6,#FEF8F8 48%,#fff)}
-#susujji-beauty-v5 .susu-effect-mini.flow{background:linear-gradient(90deg,#F0F8FF,#F2F4FF 50%,#F3F0FF)}
-#susujji-beauty-v5 .susu-effect-mini.dawn{background:linear-gradient(90deg,#fff,#FFFCFC 26%,#FEFAFA 68%,#FEF6F6)}
-#susujji-beauty-v5 .susu-effect-mini.glass{border-color:#a89ced38;background:linear-gradient(#ffffff0a,#ffffff02 48%,#ffffff06);box-shadow:inset 0 0 1px #fff1,0 2px 4px #00000020,0 0 3px #a89ced38,0 0 8px #a89ced30,0 0 14px #a89ced1f;backdrop-filter:blur(4px)}
-#susujji-beauty-v5 .susu-effect-mini.frost{border:1.9px solid #bdc3cbba;background:linear-gradient(#ffffff32,#ffffff13 48%,#ffffff25);box-shadow:inset 0 1px 2px #fff6,0 2px 3px #252a3630;backdrop-filter:blur(12px)}
-#susujji-beauty-v5 .susu-effect-mini.bubble{border-radius:999px;border-color:#6570832b;background:radial-gradient(ellipse at center,#f9e6ee55,#f9e6ee52 30%,#f9e6ee48 58%,#f9e6ee36 78%,#f9e6ee20 92%,#f9e6ee12);box-shadow:inset 0 1px 3px #fff5,inset 0 -2px 3px #66708418,0 1px 2px #38404c2b,1px 2px 3px #3c45521f}
-#susujji-beauty-v5 .susu-effect-mini.bubble::before{content:'';position:absolute;left:6px;top:5px;width:9px;height:8px;border-top:2px solid #ffffffa8;border-left:2px solid transparent;border-radius:100% 0 0 0;filter:blur(.2px)}
-#susujji-beauty-v5 .susu-effect-mini.bubble::after{content:'';position:absolute;right:7px;bottom:6px;width:4px;height:2.4px;border-radius:50%;background:#ffffffa8;box-shadow:5px 0 0 -0.4px #ffffffa8;transform:rotate(-48deg)}
-#susujji-beauty-v5 .susu-solid-options{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding:12px;border:1px solid #e0e5ea;border-radius:12px;background:#fff;color:#293e55;font-size:13px}#susujji-beauty-v5 .susu-solid-options[hidden]{display:none!important}
-#susujji-beauty-v5 .susu-gradient-options{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px;padding:10px;border:1px solid #e0e5ea;border-radius:12px;background:#e9eef344}
-#susujji-beauty-v5 .susu-gradient-options[hidden]{display:none!important}
-#susujji-beauty-v5 [data-style=round] .susu-mini{border-radius:999px}
-#susujji-beauty-v5 [data-style=softrect] .susu-mini{border-radius:6px}
-@media(max-width:400px){#susujji-beauty-v5 .susu-effect-mini{width:43px;height:25px}#susujji-beauty-v5 .susu-effect-choice{gap:7px;font-size:12px}}
-#susujji-beauty-v5 .susu-packet-thumb{display:grid;place-items:center;height:145px;width:100%;pointer-events:none}
-#susujji-beauty-v5 .susu-wx-thumb{position:relative;display:flex;align-items:center;gap:9px;width:128px;height:56px;padding:8px 9px 21px;background:#fa9d3b;color:white;border-radius:6px;font-size:11px;text-align:left}
-#susujji-beauty-v5 .susu-wx-thumb i{display:block;position:relative;width:21px;height:26px;border-radius:2px;background:#f44740;flex:none}
-#susujji-beauty-v5 .susu-wx-thumb i::after{content:'¥';position:absolute;top:7px;left:7px;border-radius:50%;width:9px;height:9px;font:7px/9px sans-serif;text-align:center;background:#fbd35b;color:#e75c32}
-#susujji-beauty-v5 .susu-wx-thumb small{position:absolute;bottom:0;left:0;right:0;padding:2px 8px;border-radius:0 0 6px 6px;background:white;color:#999;font-size:8px}
-#susujji-beauty-v5 .susu-dumpling-thumb{position:relative;display:flex;align-items:center;flex-direction:column;width:96px;height:134px;padding:17px 6px 35px;border-radius:5px;background:repeating-linear-gradient(90deg,transparent 0 6px,#d52b3415 6px 7px),#ff4b4b;color:#ffe7ab;font-size:9px}
-#susujji-beauty-v5 .susu-dumpling-thumb svg{width:27px;height:22px}
-#susujji-beauty-v5 .susu-dumpling-thumb b{font-size:11px;font-weight:400;margin-top:9px}
-#susujji-beauty-v5 .susu-dumpling-thumb::before{content:'';position:absolute;bottom:0;left:0;right:0;height:30%;border-radius:50% 50% 5px 5px/15% 15% 5px 5px;background:#ff252a}
-#susujji-beauty-v5 .susu-dumpling-thumb i{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);width:22px;height:22px;border-radius:50%;background:#ffedb2;color:#f5252b;font:normal 13px/22px sans-serif;text-align:center}
-#susujji-beauty-v5 .susu-dumpling-thumb>span{background:linear-gradient(180deg,#ffe5c1,#e6b19e);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent;opacity:.86}
-#susujji-beauty-v5 .susu-color-layout{display:grid;grid-template-columns:minmax(0,1fr) 124px;gap:12px;align-items:start}
-#susujji-beauty-v5 .susu-color-controls{min-width:0}
-#susujji-beauty-v5 .susu-preview{width:124px;min-height:80px;margin:0;padding:8px;border:1px solid #e7e7e7;border-radius:10px;display:flex;align-items:center;background:#f1f1f3}
-#susujji-beauty-v5 .susu-preview iframe{width:100%;height:60px;min-width:0}
-#susujji-beauty-v5 .susu-custom{gap:7px;flex-wrap:wrap}
-#susujji-beauty-v5 .susu-custom input[type=text]{width:93px}
-#susujji-beauty-v5 .susu-colors .susu-custom-swatch{display:inline-flex;align-items:center;justify-content:center;flex:none;font:17px/1 system-ui,sans-serif}
+#tcb-settings-panel .susu-packet-choice{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:8px 4px;font-size:12px}
+#tcb-settings-panel .susu-effects{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#tcb-settings-panel .susu-effect-choice{display:flex;align-items:center;gap:10px;min-height:50px;text-align:left}
+#tcb-settings-panel .susu-effect-mini{display:block;position:relative;width:64px;height:28px;flex:none;border:1px solid #0000000d;border-radius:16px 16px 5px 16px;background:#F8EDEF;box-shadow:0 4px 12px #7d56731a}
+#tcb-settings-panel .susu-effect-mini.glimmer{background:linear-gradient(180deg,#AC2F3E,#A22C3A 55%,#922835);box-shadow:0 1px 3px #39394318;border-color:#a8abb64d}
+#tcb-settings-panel .susu-effect-mini.mist{background:radial-gradient(ellipse at 92% 94%,#FEF6F6,#FEF8F8 48%,#fff)}
+#tcb-settings-panel .susu-effect-mini.flow{background:linear-gradient(90deg,#F0F8FF,#F2F4FF 50%,#F3F0FF)}
+#tcb-settings-panel .susu-effect-mini.dawn{background:linear-gradient(90deg,#fff,#FFFCFC 26%,#FEFAFA 68%,#FEF6F6)}
+#tcb-settings-panel .susu-effect-mini.glass{border-color:#a89ced38;background:linear-gradient(#ffffff0a,#ffffff02 48%,#ffffff06);box-shadow:inset 0 0 1px #fff1,0 2px 4px #00000020,0 0 3px #a89ced38,0 0 8px #a89ced30,0 0 14px #a89ced1f;backdrop-filter:blur(4px)}
+#tcb-settings-panel .susu-effect-mini.frost{border:1.9px solid #bdc3cbba;background:linear-gradient(#ffffff32,#ffffff13 48%,#ffffff25);box-shadow:inset 0 1px 2px #fff6,0 2px 3px #252a3630;backdrop-filter:blur(12px)}
+#tcb-settings-panel .susu-effect-mini.bubble{border-radius:999px;border-color:#6570832b;background:radial-gradient(ellipse at center,#f9e6ee55,#f9e6ee52 30%,#f9e6ee48 58%,#f9e6ee36 78%,#f9e6ee20 92%,#f9e6ee12);box-shadow:inset 0 1px 3px #fff5,inset 0 -2px 3px #66708418,0 1px 2px #38404c2b,1px 2px 3px #3c45521f}
+#tcb-settings-panel .susu-effect-mini.bubble::before{content:'';position:absolute;left:6px;top:5px;width:9px;height:8px;border-top:2px solid #ffffffa8;border-left:2px solid transparent;border-radius:100% 0 0 0;filter:blur(.2px)}
+#tcb-settings-panel .susu-effect-mini.bubble::after{content:'';position:absolute;right:7px;bottom:6px;width:4px;height:2.4px;border-radius:50%;background:#ffffffa8;box-shadow:5px 0 0 -0.4px #ffffffa8;transform:rotate(-48deg)}
+#tcb-settings-panel .susu-solid-options{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding:12px;border:1px solid #e0e5ea;border-radius:12px;background:#fff;color:#293e55;font-size:13px}#tcb-settings-panel .susu-solid-options[hidden]{display:none!important}
+#tcb-settings-panel .susu-gradient-options{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px;padding:10px;border:1px solid #e0e5ea;border-radius:12px;background:#e9eef344}
+#tcb-settings-panel .susu-gradient-options[hidden]{display:none!important}
+#tcb-settings-panel [data-style=round] .susu-mini{border-radius:999px}
+#tcb-settings-panel [data-style=softrect] .susu-mini{border-radius:6px}
+@media(max-width:400px){#tcb-settings-panel .susu-effect-mini{width:43px;height:25px}#tcb-settings-panel .susu-effect-choice{gap:7px;font-size:12px}}
+#tcb-settings-panel .susu-packet-thumb{display:grid;place-items:center;height:145px;width:100%;pointer-events:none}
+#tcb-settings-panel .susu-wx-thumb{position:relative;display:flex;align-items:center;gap:9px;width:128px;height:56px;padding:8px 9px 21px;background:#fa9d3b;color:white;border-radius:6px;font-size:11px;text-align:left}
+#tcb-settings-panel .susu-wx-thumb i{display:block;position:relative;width:21px;height:26px;border-radius:2px;background:#f44740;flex:none}
+#tcb-settings-panel .susu-wx-thumb i::after{content:'¥';position:absolute;top:7px;left:7px;border-radius:50%;width:9px;height:9px;font:7px/9px sans-serif;text-align:center;background:#fbd35b;color:#e75c32}
+#tcb-settings-panel .susu-wx-thumb small{position:absolute;bottom:0;left:0;right:0;padding:2px 8px;border-radius:0 0 6px 6px;background:white;color:#999;font-size:8px}
+#tcb-settings-panel .susu-dumpling-thumb{position:relative;display:flex;align-items:center;flex-direction:column;width:96px;height:134px;padding:17px 6px 35px;border-radius:5px;background:repeating-linear-gradient(90deg,transparent 0 6px,#d52b3415 6px 7px),#ff4b4b;color:#ffe7ab;font-size:9px}
+#tcb-settings-panel .susu-dumpling-thumb svg{width:27px;height:22px}
+#tcb-settings-panel .susu-dumpling-thumb b{font-size:11px;font-weight:400;margin-top:9px}
+#tcb-settings-panel .susu-dumpling-thumb::before{content:'';position:absolute;bottom:0;left:0;right:0;height:30%;border-radius:50% 50% 5px 5px/15% 15% 5px 5px;background:#ff252a}
+#tcb-settings-panel .susu-dumpling-thumb i{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);width:22px;height:22px;border-radius:50%;background:#ffedb2;color:#f5252b;font:normal 13px/22px sans-serif;text-align:center}
+#tcb-settings-panel .susu-dumpling-thumb>span{background:linear-gradient(180deg,#ffe5c1,#e6b19e);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent;opacity:.86}
+#tcb-settings-panel .susu-color-layout{display:grid;grid-template-columns:minmax(0,1fr) 124px;gap:12px;align-items:start}
+#tcb-settings-panel .susu-color-controls{min-width:0}
+#tcb-settings-panel .susu-preview{width:124px;min-height:80px;margin:0;padding:8px;border:1px solid #e7e7e7;border-radius:10px;display:flex;align-items:center;background:#f1f1f3}
+#tcb-settings-panel .susu-preview iframe{width:100%;height:60px;min-width:0}
+#tcb-settings-panel .susu-custom{gap:7px;flex-wrap:wrap}
+#tcb-settings-panel .susu-custom input[type=text]{width:93px}
+#tcb-settings-panel .susu-colors .susu-custom-swatch{display:inline-flex;align-items:center;justify-content:center;flex:none;font:17px/1 system-ui,sans-serif}
 `;
     panel.addEventListener('cancel', event => { event.preventDefault(); closePanel(); });
     rootDocument.body.append(panel);
@@ -598,8 +604,7 @@ export function startBubbleRenderer() {
   const host = window.parent;
   const rootDocument = host.document;
   const settingsStorage = host.localStorage;
-  const GLOBAL_KEY = '__SUSU_STRUCTURED_MODULES_V2__';
-  const THEME_KEY = 'ruinas_phone_chat_theme_v1';
+  const GLOBAL_KEY = Symbol.for('tavern-chat-bubbles.renderer');
   try { host[GLOBAL_KEY]?.destroy?.(); } catch {}
 
   const state = {
@@ -614,7 +619,6 @@ export function startBubbleRenderer() {
     counter: 0,
     rootObserver: null,
     themeObserver: null,
-    beautyListener: null,
     scanTimer: null,
     generationActive: false,
     eventStops: [],
@@ -856,7 +860,8 @@ export function startBubbleRenderer() {
     if(w<50 || h<45)return;
     const line=bubble.ownerDocument.defaultView.getComputedStyle(bubble).getPropertyValue('--rim').trim();
     const rim=/^#[a-f0-9]{3,8}$/i.test(line)?line:studioById.get(kind).colors[4];
-    const key=[kind,w,h,rim].join('/');
+    const colorway=colorwayName(bubble.dataset.tcbPalette);
+    const key=[kind,w,h,rim,colorway].join('/');
     if(bubble.dataset.cutKey===key)return;
     bubble.dataset.cutKey=key;
     const mirror=svg=>svg+'<g transform="translate('+w+' 0) scale(-1 1)">'+svg+'</g>';
@@ -891,7 +896,7 @@ export function startBubbleRenderer() {
       art=mirror(stroke('M5 18l4 4 4-4','#89eddb',2))+under(stroke('M-14 0h28m-21 4h14','#aefaf0'));
     }
     bubble.style.setProperty('--frame-path','path("'+d+'")');
-    bubble.style.setProperty('--frame-ink',studioArt(w,h,stroke(d,rim,kind==='toast'?2:1.8)+art));
+    bubble.style.setProperty('--frame-ink',studioArt(w,h,stroke(d,rim,kind==='toast'?2:1.8)+recolorArt(art,colorway)));
   }
   function observeCutSamples(panel){
     const observer=new host.ResizeObserver(entries=>{for(const {target} of entries)inkFrame(target);});
@@ -1269,13 +1274,13 @@ export function startBubbleRenderer() {
   background:linear-gradient(147deg,#fff1 10%,#ffffff63 20%,#631d541c 40%,transparent 47%,#fff5 68%,#631d5425 89%),repeating-linear-gradient(25deg,#fff1 0 1px,transparent 1px 3px);
   box-shadow:inset 0 1px 2px #fff9,0 2px 6px #33224429
 }
-#susujji-beauty-v5 .finish-shelf{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:6px}
-#susujji-beauty-v5 .finish-shelf button{display:grid;gap:6px;padding:9px 2px 6px;justify-items:center;background:#f0edf7;border:1px solid transparent;color:#51496d;border-radius:10px;font-size:12px}
-#susujji-beauty-v5 .finish-shelf button[aria-pressed=true]{border-color:var(--susu-accent);box-shadow:inset 0 0 0 1px var(--susu-accent);color:var(--susu-accent)}
-#susujji-beauty-v5 .finish-sample{display:block;border-radius:13px 13px 13px 4px;background:#9987c9;color:#fff;font-weight:600;padding:5px 13px}
-#susujji-beauty-v5 .susu-prompt-plans{padding:10px 12px;background:var(--susu-bg);border-radius:12px;margin:12px 0}
-#susujji-beauty-v5 .susu-prompt-plans summary{cursor:pointer;font-weight:600}
-#susujji-beauty-v5 .susu-prompt-plans :is(input,select){margin-top:8px;background:white}
+#tcb-settings-panel .finish-shelf{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:6px}
+#tcb-settings-panel .finish-shelf button{display:grid;gap:6px;padding:9px 2px 6px;justify-items:center;background:#f0edf7;border:1px solid transparent;color:#51496d;border-radius:10px;font-size:12px}
+#tcb-settings-panel .finish-shelf button[aria-pressed=true]{border-color:var(--susu-accent);box-shadow:inset 0 0 0 1px var(--susu-accent);color:var(--susu-accent)}
+#tcb-settings-panel .finish-sample{display:block;border-radius:13px 13px 13px 4px;background:#9987c9;color:#fff;font-weight:600;padding:5px 13px}
+#tcb-settings-panel .susu-prompt-plans{padding:10px 12px;background:var(--susu-bg);border-radius:12px;margin:12px 0}
+#tcb-settings-panel .susu-prompt-plans summary{cursor:pointer;font-weight:600}
+#tcb-settings-panel .susu-prompt-plans :is(input,select){margin-top:8px;background:white}
 `;
 
   const ornaments = {
@@ -1795,23 +1800,23 @@ export function startBubbleRenderer() {
     return {observe,clear,destroy};
   })();
   const portraitCss=`
-.ios-chat .susu-role-avatar[data-portrait-frame],#susujji-beauty-v5 .portrait-thumb[data-portrait-frame]{
+.ios-chat .susu-role-avatar[data-portrait-frame],#tcb-settings-panel .portrait-thumb[data-portrait-frame]{
   overflow:visible;border-radius:50%;isolation:isolate;z-index:1
 }
-#susujji-beauty-v5 .portrait-thumb[data-portrait-frame]{position:relative}
-.ios-chat .susu-role-avatar[data-portrait-frame] img,#susujji-beauty-v5 .portrait-thumb[data-portrait-frame] img{border-radius:50%}
-:is(.ios-chat .susu-role-avatar,#susujji-beauty-v5 .portrait-thumb)[data-portrait-frame]::before,
-:is(.ios-chat .susu-role-avatar,#susujji-beauty-v5 .portrait-thumb)[data-portrait-frame]::after{
+#tcb-settings-panel .portrait-thumb[data-portrait-frame]{position:relative}
+.ios-chat .susu-role-avatar[data-portrait-frame] img,#tcb-settings-panel .portrait-thumb[data-portrait-frame] img{border-radius:50%}
+:is(.ios-chat .susu-role-avatar,#tcb-settings-panel .portrait-thumb)[data-portrait-frame]::before,
+:is(.ios-chat .susu-role-avatar,#tcb-settings-panel .portrait-thumb)[data-portrait-frame]::after{
   content:"";position:absolute;inset:-20%;pointer-events:none;background:var(--pf-base) center/100% 100% no-repeat;z-index:2
 }
-:is(.ios-chat .susu-role-avatar,#susujji-beauty-v5 .portrait-thumb)[data-portrait-frame]::after{background-image:var(--pf-accent);z-index:3}
-:is(.ios-chat .susu-role-avatar,#susujji-beauty-v5 .portrait-thumb)[data-portrait-frame][data-hide-accent]::after{display:none!important}
+:is(.ios-chat .susu-role-avatar,#tcb-settings-panel .portrait-thumb)[data-portrait-frame]::after{background-image:var(--pf-accent);z-index:3}
+:is(.ios-chat .susu-role-avatar,#tcb-settings-panel .portrait-thumb)[data-portrait-frame][data-hide-accent]::after{display:none!important}
 .ios-chat .ios-thread>.ios-msg.susu-frame-space{min-height:calc(var(--profile-avatar) * 1.4)}
 .ios-chat .ios-msg.susu-frame-space>.susu-role-avatar{bottom:clamp(calc(var(--profile-avatar) * .2),var(--profile-avatar-lift,0px),calc(100% - var(--profile-avatar) * 1.2))}
-:is(.ios-chat .susu-role-avatar,#susujji-beauty-v5 .pf-hero)[data-pf-light]{
+:is(.ios-chat .susu-role-avatar,#tcb-settings-panel .pf-hero)[data-pf-light]{
   overflow:visible;isolation:isolate;z-index:1
 }
-:is(.ios-chat .susu-role-avatar,#susujji-beauty-v5 .pf-hero)[data-pf-light] img{border-radius:inherit}
+:is(.ios-chat .susu-role-avatar,#tcb-settings-panel .pf-hero)[data-pf-light] img{border-radius:inherit}
 .susu-pf-light{
   position:absolute;inset:-20%;display:block;pointer-events:none;z-index:4;
   --pf-light-animation:susu-pf-shine;--pf-light-speed:3.8s
@@ -1913,37 +1918,37 @@ export function startBubbleRenderer() {
     node.append(image);return node;
   }
   const photoCss=`
-:is(.ios-chat .susu-role-avatar,#susujji-beauty-v5 .portrait-thumb,#susujji-beauty-v5 .susu-crop-window)>.susu-photo-mask{
+:is(.ios-chat .susu-role-avatar,#tcb-settings-panel .portrait-thumb,#tcb-settings-panel .susu-crop-window)>.susu-photo-mask{
   display:block;position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none
 }
-#susujji-beauty-v5 .portrait-thumb{position:relative}
-.ios-chat .susu-role-avatar:has(>.susu-photo-mask),#susujji-beauty-v5 .portrait-thumb:has(>.susu-photo-mask){color:transparent}
-#susujji-beauty-v5 .portrait-thumb[data-portrait-frame]{border-radius:50%}
-.ios-chat .susu-role-avatar>.susu-photo-mask>img,#susujji-beauty-v5 .susu-photo-mask>img{
+#tcb-settings-panel .portrait-thumb{position:relative}
+.ios-chat .susu-role-avatar:has(>.susu-photo-mask),#tcb-settings-panel .portrait-thumb:has(>.susu-photo-mask){color:transparent}
+#tcb-settings-panel .portrait-thumb[data-portrait-frame]{border-radius:50%}
+.ios-chat .susu-role-avatar>.susu-photo-mask>img,#tcb-settings-panel .susu-photo-mask>img{
   position:absolute!important;inset:0!important;display:block!important;margin:0!important;padding:0!important;
   width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:cover!important;
   border:none!important;border-radius:0!important;user-select:none;transition:none!important
 }
-#susujji-beauty-v5 .susu-crop[hidden]{display:none!important}
-#susujji-beauty-v5 .susu-crop{
+#tcb-settings-panel .susu-crop[hidden]{display:none!important}
+#tcb-settings-panel .susu-crop{
   display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;border-radius:14px;padding:12px;
   background:var(--susu-soft);justify-content:center;margin:10px 0
 }
-#susujji-beauty-v5 .susu-crop-window{
+#tcb-settings-panel .susu-crop-window{
   position:relative;flex:none;width:clamp(118px,32vw,162px);aspect-ratio:1;border-radius:30%;background:#85819225;
   outline:2px solid var(--susu-surface);box-shadow:0 2px 10px #1a14252b;touch-action:none;user-select:none;cursor:grab
 }
-#susujji-beauty-v5 .susu-crop-window:focus-visible{outline-color:var(--susu-accent)}
-#susujji-beauty-v5 .susu-crop-window:active{cursor:grabbing}
-#susujji-beauty-v5 .susu-crop-window:active::after{
+#tcb-settings-panel .susu-crop-window:focus-visible{outline-color:var(--susu-accent)}
+#tcb-settings-panel .susu-crop-window:active{cursor:grabbing}
+#tcb-settings-panel .susu-crop-window:active::after{
   content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
   background:linear-gradient(90deg,transparent 33%,#fff9 33% 34%,transparent 34% 66%,#fff9 66% 67%,transparent 67%),
     linear-gradient(transparent 33%,#fff9 33% 34%,transparent 34% 66%,#fff9 66% 67%,transparent 67%)
 }
-#susujji-beauty-v5 .susu-crop-tools{flex:1 1 125px;min-width:0;display:grid;gap:4px}
-#susujji-beauty-v5 .susu-crop-tools strong{font-size:13px;color:var(--susu-text)}
-#susujji-beauty-v5 .susu-crop-tools input[type=range]{appearance:auto;accent-color:var(--susu-accent);padding:0;border:0;margin:0;background:none;height:30px;cursor:pointer}
-#susujji-beauty-v5 .susu-crop-tools .susu-config-actions{margin:0}
+#tcb-settings-panel .susu-crop-tools{flex:1 1 125px;min-width:0;display:grid;gap:4px}
+#tcb-settings-panel .susu-crop-tools strong{font-size:13px;color:var(--susu-text)}
+#tcb-settings-panel .susu-crop-tools input[type=range]{appearance:auto;accent-color:var(--susu-accent);padding:0;border:0;margin:0;background:none;height:30px;cursor:pointer}
+#tcb-settings-panel .susu-crop-tools .susu-config-actions{margin:0}
 `;
   function avatarViewEditor(thumb,initial){
     const make=(tag,cls,text='')=>{
@@ -2013,6 +2018,7 @@ export function startBubbleRenderer() {
   }
 
   const profileKey = 'susu_chat_profile_v1:';
+  const sharedCastKey = 'tcb:shared-actors:v1';
   const themeLibraryKey = 'susu_chat_themes_v1';
   const roleLibraryKey = 'susu_chat_role_sets_v1';
   const defaultBubbleTextLimit=70;
@@ -2032,6 +2038,15 @@ export function startBubbleRenderer() {
     bubbleMax:['气泡宽度上限 px',100,900,1],
   };
   const roleLabels = {user:'玩家', char:'主角色', npc:'NPC 默认'};
+  function foreground(hex) {
+    const [r, g, b] = hex.slice(1).match(/../g).map(c => parseInt(c, 16));
+    return (r * 299 + g * 587 + b * 114) / 1000 >= 150 ? '#000000' : '#FFFFFF';
+  }
+  function mixColour(hex, target, amount) {
+    const source = hex.slice(1).match(/../g).map(value => parseInt(value,16));
+    const destination = target.slice(1).match(/../g).map(value => parseInt(value,16));
+    return '#'+source.map((value,index)=>Math.round(value+(destination[index]-value)*amount).toString(16).padStart(2,'0')).join('').toUpperCase();
+  }
   const themeColors = {
     '晴雨窗':['#1C4667','#96E4E1'], '龙胆与藤':['#44368A','#D3C0FF'],
     '南瓜马车':['#4B251C','#FFA339'], '西柚冰茶':['#FF6B66','#FFE6AD'],
@@ -2053,6 +2068,45 @@ export function startBubbleRenderer() {
     '暖砂拿铁':['#FCF5E6','#E7C6A7'], '黑莓玫瑰':['#36283E','#A53F64'],
     '青瓷月光':['#DDF0EF','#A6D2CB'], '深海微光':['#233145','#176074'],
   };
+  const colorwayName=value=>typeof value==='string' && Object.hasOwn(themeColors,value)?value:'';
+  function themePalette(name){
+    const [base,accent]=themeColors[name];
+    const contrast=foreground(base);
+    const rim=mixColour(accent,contrast,foreground(accent)===contrast ? .35 : .08);
+    const ink=mixColour(rim,contrast,.68);
+    return {base,accent,rim,ink};
+  }
+  // Repaint only artwork supplied by the theme. Preserve opacity and the
+  // relative lightness of highlights, shadows and fine lines in embedded SVG.
+  function recolorArt(art,name){
+    if(!name || !art)return art;
+    const {base,accent,ink,rim}=themePalette(name);
+    const dark=foreground(base)==='#FFFFFF';
+    const low=dark?mixColour(base,'#000000',.55):ink;
+    const high=dark?ink:mixColour(base,'#FFFFFF',.65);
+    return art.replace(/(%23|#)([a-f\d]{8}|[a-f\d]{6}|[a-f\d]{4}|[a-f\d]{3})(?![a-f\d])/gi,(match,prefix,code)=>{
+      const hex=code.length<5?[...code].map(c=>c+c).join(''):code;
+      const [r,g,b]=hex.match(/../g).map(c=>parseInt(c,16));
+      const light=(r*.299+g*.587+b*.114)/255;
+      const middle=mixColour(rim,accent,Math.max(r,g,b)/255*.65);
+      const tone=light<.5?mixColour(low,middle,light*2):mixColour(middle,high,light*2-1);
+      return prefix+tone.slice(1)+hex.slice(6);
+    });
+  }
+  const artStyles=new Map();
+  function paletteArtwork(skin,name){
+    const id=skin.colors[0],key=id+'/'+name;
+    if(!artStyles.has(key)){
+      const selector='.ios-chat[data-bubble-style] .ios-msg .susu-plain.susu-ornament[data-susu-ornament="'+id+'"]:where([data-tcb-palette="'+name+'"])';
+      const css=['face','before','after'].map(part=>{
+        const declarations=(skin[part] || '').split(';').filter(rule=>/#|%23/.test(rule)).join(';');
+        if(!declarations)return '';
+        return selector+(part==='face'?'':'::'+part)+'{'+recolorArt(declarations,name)+'}';
+      }).join('\n');
+      artStyles.set(key,css);
+    }
+    return artStyles.get(key);
+  }
   const themeSeed = {"recvBg":"#FFFFFF","ownerBg":"#FFF4FA","recvPreset":"white","ownerPreset":"custom","recvCustom":"#4B4B50","ownerCustom":"#FFF4FA","style":"wechat","effect":"solid","gradientEffect":"mist","redpacket":"classic","effectColors":{"solid":{"recvBg":"#FFFFFF","ownerBg":"#FFF4FA","recvPreset":"white","ownerPreset":"custom","recvCustom":"#4B4B50","ownerCustom":"#FFF4FA"},"glimmer":{"recvBg":"#FFFFFF","ownerBg":"#AC2F3E","recvPreset":"white","ownerPreset":"pink","recvCustom":"#971127","ownerCustom":"#FFFFFF"},"mist":{"recvBg":"#FFFFFF","ownerBg":"#F0F0F2","recvPreset":"white","ownerPreset":"black","recvCustom":"#F0F0F2","ownerCustom":"#FFFFFF"},"flow":{"recvBg":"#FFF1F5","ownerBg":"#FFFFFF","recvPreset":"pink","ownerPreset":"white","recvCustom":"#23262F","ownerCustom":"#FFFFFF"},"dawn":{"recvBg":"#F6FAFF","ownerBg":"#FEF6F6","recvPreset":"blue","ownerPreset":"pink","recvCustom":"#F0F0F2","ownerCustom":"#FFFFFF"},"glass":{"recvBg":"#4B4B50","ownerBg":"#FFFFFF","recvPreset":"black","ownerPreset":"white","recvCustom":"#4B4B50","ownerCustom":"#FFFFFF"},"frost":{"recvBg":"#F0F0F2","ownerBg":"#FFFFFF","recvPreset":"black","ownerPreset":"white","recvCustom":"#F0F0F2","ownerCustom":"#FFFFFF"},"bubble":{"recvBg":"#D4E5F4","ownerBg":"#F2E8CF","recvPreset":"blue","ownerPreset":"yellow","recvCustom":"#F0F0F2","ownerCustom":"#FFFFFF"}},"floating":true};
   const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const string = (value, max = 160) => typeof value === 'string' ? value.trim().slice(0,max) : '';
@@ -2083,22 +2137,66 @@ export function startBubbleRenderer() {
       chatId:String(context.chatId ?? context.chat_id ?? ''),
     };
   }
-  const initialTheme = object(readLocal(THEME_KEY,themeSeed));
+  const initialTheme = themeSeed;
   function cleanChatHeading(value) {
     const heading=object(value), count=Number(heading.count);
     return {name:string(heading.name,60),count:Number.isSafeInteger(count) && count>0 ? count : null};
+  }
+  // Cards keep their own layout and rules. Only the active cast is shared.
+  function sharedCast(scope,current) {
+    const saved=readLocal(sharedCastKey,null);
+    if(saved) return saved;
+    const {roles}=cleanAppearance({}), npcs=new Map(), assigned=new Set();
+    function merge(input){
+      if(!input)return;
+      const cast=cleanAppearance(input);
+      for(const [id,actor] of Object.entries(cast.roles)){
+        if(assigned.has(id) || JSON.stringify(actor)===JSON.stringify(roles[id]))continue;
+        roles[id]=actor;
+        assigned.add(id);
+      }
+      for(const actor of cast.npcs){
+        const key=nameKey(actor.name);
+        if(!npcs.has(key))npcs.set(key,actor);
+      }
+    }
+    merge(current);
+    for(const key of Object.keys(settingsStorage)){
+      if(key.startsWith(profileKey) && key!==profileKey+scope.key)merge(readLocal(key,null)?.appearance);
+    }
+    const cast={roles,npcs:[...npcs.values()]};
+    // Don't choose a default card before the tavern has loaded a character.
+    if(scope.ready){
+      try { writeLocal(sharedCastKey,cast); } catch { /* Keep old profiles readable until storage is available. */ }
+    }
+    return cast;
   }
   function chatProfile(scope = currentScope()) {
     const data = object(readLocal(profileKey+scope.key,{}));
     return {
       joined:data.joined===true,
-      theme:object(data.theme ?? initialTheme), appearance:cleanAppearance(data.appearance),heading:cleanChatHeading(data.heading),
+      theme:object(data.theme ?? initialTheme), appearance:cleanAppearance({...sharedCast(scope,data.appearance),layout:data.appearance?.layout}),heading:cleanChatHeading(data.heading),
       rules:object(data.rules), worldbook:string(data.worldbook,240), groupWorldbooks:object(data.groupWorldbooks),
     };
   }
   function saveProfile(scope, patch) {
     const profile = {...chatProfile(scope),...patch};
-    writeLocal(profileKey+scope.key,profile);
+    const key=profileKey+scope.key;
+    const {layout,roles,npcs}=profile.appearance;
+    const oldCast=settingsStorage.getItem(sharedCastKey);
+    const cast=patch.appearance ? JSON.stringify({roles,npcs}) : oldCast;
+    // Preserve unmerged local data if migration could not be saved.
+    const appearance=cast ? {layout} : readLocal(key,{})?.appearance;
+    try {
+      if(cast!==oldCast)settingsStorage.setItem(sharedCastKey,cast);
+      writeLocal(key,{...profile,appearance});
+    } catch(error) {
+      if(cast!==oldCast){
+        if(oldCast===null)settingsStorage.removeItem(sharedCastKey);
+        else settingsStorage.setItem(sharedCastKey,oldCast);
+      }
+      throw Error('无法保存，请检查本地存储空间或缩小头像。');
+    }
     return profile;
   }
   // A plan may contain many embedded avatars. Keep it out of the live profile
@@ -2167,7 +2265,7 @@ export function startBubbleRenderer() {
   function cleanBubbleTheme(value) {
     if (!value || !/^#[\da-f]{6}$/i.test(value.tone)) return null;
     return {
-      name:string(value.name,40), tone:value.tone, paint:cleanThemePaint(value),
+      name:string(value.name,40), tone:value.tone, colorway:colorwayName(value.colorway), paint:cleanThemePaint(value),
       accent:/^#[\da-f]{6}$/i.test(value.accent) ? value.accent : value.tone,
       style:['original','wechat','ios','round','softrect'].includes(value.style) ? value.style : 'original',
       effect:['solid','glimmer','mist','flow','dawn','glass','frost','bubble'].includes(value.effect) ? value.effect : 'solid',
@@ -2206,7 +2304,7 @@ export function startBubbleRenderer() {
         })),
       },
       roles:Object.fromEntries(Object.keys(roleLabels).map(role=>[role,cleanActor(roles[role])])),
-      npcs:(Array.isArray(data.npcs) ? data.npcs : []).slice(0,80).map(cleanActor).filter(actor=>{
+      npcs:(Array.isArray(data.npcs) ? data.npcs : []).map(cleanActor).filter(actor=>{
         const key = nameKey(actor.name);
         if(!key || seen.has(key)) return false;
         seen.add(key); return true;
@@ -2367,8 +2465,9 @@ export function startBubbleRenderer() {
         const actor = previewTarget?.id==='npc'
           ? {...previewTarget.actor,name:previewTarget.name} : resolve(roleName === 'right' || roleName === 'left' ? '' : roleName,right?'user':'char');
         if(isNarration && layout.narratorName) actor.name=layout.narratorName;
-        const assigned = !isPreview || actorPreview && !useDraft ? actor.bubbleTheme : null;
-        const paint = !isPreview || actorPreview && !useDraft ? actor.paint : {};
+        const showActorTheme=!isPreview || actorPreview && !useDraft && frame.dataset.previewTarget!=='all';
+        const assigned=showActorTheme ? actor.bubbleTheme : null;
+        const paint=showActorTheme ? actor.paint : {};
         rowPaint.set(row,{paint,assigned});
         row.dataset.chatAlign = layout.mode !== 'left' && right ? 'right' : 'left';
         if (paint.text) {
@@ -2674,13 +2773,13 @@ export function startBubbleRenderer() {
 .ios-chat .ios-thread>.ios-msg>.ios-name{max-width:calc(100% - 14px);white-space:normal;overflow-wrap:anywhere}
 .ios-chat .ios-thread>.ios-msg.susu-decorated>.ios-name{--id-space:5px}
 .ios-chat .ios-thread>.ios-msg:is([data-art=catnap],[data-art=panda],[data-art=hen],[data-art=custardDog],[data-art=manta],[data-art=ghost],[data-art=toast],[data-art=quest])>.ios-name[data-place=above]{--id-space:11px}
-#susujji-beauty-v5 .susu-id-editor{margin:9px 0;border:1px solid var(--susu-line);border-radius:12px;padding:9px 12px;min-width:0}
-#susujji-beauty-v5 .susu-id-editor summary{font-size:13px;font-weight:600;cursor:pointer}
-#susujji-beauty-v5 .susu-id-demo{display:flex;flex-direction:column;align-items:flex-start;margin:9px 0;padding:12px 26px;border-radius:10px;background:#e8e8f1;overflow:hidden}
-#susujji-beauty-v5 .susu-id-demo small{color:#66627b;overflow-wrap:anywhere;max-width:100%;line-height:1.25;margin-inline:7px}
-#susujji-beauty-v5 .susu-id-demo span{padding:6px 12px;background:white;color:#322c4c;border-radius:4px 13px 13px;font-size:14px}
-#susujji-beauty-v5 .susu-id-editor .id-ink{display:flex;gap:6px;align-items:center}
-#susujji-beauty-v5 .id-ink button{height:32px;padding:0 8px;font-size:12px}
+#tcb-settings-panel .susu-id-editor{margin:9px 0;border:1px solid var(--susu-line);border-radius:12px;padding:9px 12px;min-width:0}
+#tcb-settings-panel .susu-id-editor summary{font-size:13px;font-weight:600;cursor:pointer}
+#tcb-settings-panel .susu-id-demo{display:flex;flex-direction:column;align-items:flex-start;margin:9px 0;padding:12px 26px;border-radius:10px;background:#e8e8f1;overflow:hidden}
+#tcb-settings-panel .susu-id-demo small{color:#66627b;overflow-wrap:anywhere;max-width:100%;line-height:1.25;margin-inline:7px}
+#tcb-settings-panel .susu-id-demo span{padding:6px 12px;background:white;color:#322c4c;border-radius:4px 13px 13px;font-size:14px}
+#tcb-settings-panel .susu-id-editor .id-ink{display:flex;gap:6px;align-items:center}
+#tcb-settings-panel .id-ink button{height:32px;padding:0 8px;font-size:12px}
 `;
   function labelEditor(initial,personal=false,base={},example){
     const make=(tag,cls='',text='')=>{const e=rootDocument.createElement(tag);e.className=cls;e.textContent=text;return e;};
@@ -2785,7 +2884,7 @@ export function startBubbleRenderer() {
       standby.refresh(true);
       if(active)standby.scheduleNames();
     }
-    const control=rootDocument.querySelector('#susujji-beauty-v5 .susu-power');
+    const control=rootDocument.querySelector('#tcb-settings-panel .susu-power');
     if(control) {
       control.setAttribute('aria-checked',String(active));
       control.textContent=active?'已开启':'已关闭';
@@ -2938,8 +3037,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
 
   const stickerDataTitle='【聊天气泡·数据】表情包链接库';
   const stickerListTitle='【聊天气泡】表情包名录';
-  const stickerListAlt='【酥酥叽线上】表情包名录';
-  const stickerListMark='<sticker_library>\n# 酥酥叽 ONLINE 自动名录\n';
+  const stickerListAlt='【聊天气泡】表情包名录（自动）';
+  const stickerListMark='<sticker_library>\n# 聊天气泡 自动名录\n';
   const oldStickerSuffix=/\n【表情包名录】sticker 的内容只填下列名称之一，按需使用，不写链接。\n[^\r\n]+$/;
   const emptyStickerList=stickerListMark+'暂无可用名称。\n</sticker_library>';
   let bookStickers={key:'',links:new Map()};
@@ -3029,12 +3128,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     worldWriteBusy=true;
     try{
       check();
-      if(scope.group){
-        if(await api.chat?.('current')!==book)throw Error('聊天绑定的世界书已改变，请重新写入规则。');
-      }else{
-        const bound=await api.getChar?.('current');
-        if(!hasCharacterBook(bound,book))throw Error('当前角色已解绑原世界书，请重新写入规则。');
-      }
+      if(await currentWorldbook(api,scope)!==book)throw Error('绑定的世界书已改变，请点「更新世界书」写入当前绑定的书。');
+      check();
       let rows=await api.read(book);
       check();
       if(patchStickerEntries(rows,profile.rules,'sync')!==rows){
@@ -3171,7 +3266,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   }
   function createCardFrame(slot,source) {
     const document=slot.ownerDocument, frame=document.createElement('iframe');
-    frame.id='TH-message--susujji-v3-'+(++state.counter);
+    frame.id='TH-message--tcb-'+(++state.counter);
     frame.title='聊天气泡';
     frame.style.cssText='display:block;width:100%;border:0;height:1px;background:transparent;color-scheme:normal';
     state.sources.set(frame,source);
@@ -3181,23 +3276,17 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   const legacyBookAppearance='【聊天气泡·数据】外观配置';
   const managedBookEntry='【聊天气泡】输出规则';
   function managedRuleIndex(entries){
-    const index=entries.findIndex(entry=>entry.name===managedBookEntry);
-    return index>=0 ? index : entries.findIndex(entry=>entry.name==='【酥酥叽线上】输出规则');
+    return entries.findIndex(entry=>entry.name===managedBookEntry);
   }
   let worldWriteBusy=false;
   function worldApi() {
     const api=host.TavernHelper || {};
     return {
       read:typeof getWorldbook==='function' ? getWorldbook : api.getWorldbook,
-      list:typeof getWorldbookNames==='function' ? getWorldbookNames : api.getWorldbookNames,
       global:typeof getGlobalWorldbookNames==='function' ? getGlobalWorldbookNames : api.getGlobalWorldbookNames,
-      create:typeof createWorldbook==='function' ? createWorldbook : api.createWorldbook,
       update:typeof updateWorldbookWith==='function' ? updateWorldbookWith : api.updateWorldbookWith,
       getChar:typeof getCharWorldbookNames==='function' ? getCharWorldbookNames : api.getCharWorldbookNames,
-      bindChar:typeof rebindCharWorldbooks==='function' ? rebindCharWorldbooks : api.rebindCharWorldbooks,
-      patchChar:typeof setCurrentCharLorebooks==='function' ? setCurrentCharLorebooks : api.setCurrentCharLorebooks,
       chat:typeof getChatWorldbookName==='function' ? getChatWorldbookName : api.getChatWorldbookName,
-      createChat:typeof getOrCreateChatWorldbook==='function' ? getOrCreateChatWorldbook : api.getOrCreateChatWorldbook,
     };
   }
   async function readLegacyWorldbook(scope) {
@@ -3220,30 +3309,29 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const current=currentScope();
     if(state.destroyed || current.key!==scope.key || scope.group && current.chatId!==scope.chatId) throw Error('聊天已切换。请在对应聊天里重新打开设置。');
   }
-  const hasCharacterBook=(bound,book)=>bound?.primary===book || bound?.additional?.includes(book);
-  async function ensureCharacterBook(api,scope,book){
-    if(!api.getChar || !api.list)throw Error('酒馆助手未提供角色世界书查询接口。');
-    const books=await api.list();
+  async function currentWorldbook(api,scope,previous=''){
     assertWorldScope(scope);
-    if(!books.includes(book)){
-      if(!api.create)throw Error('酒馆助手未提供世界书创建接口。');
-      await api.create(book,[]);
-      if(!(await api.list()).includes(book))throw Error('未能创建世界书「'+book+'」。');
+    if(scope.group){
+      const book=await api.chat?.('current');
+      assertWorldScope(scope);
+      if(!book)throw Error('请先给当前群聊绑定聊天世界书。');
+      if(previous && previous!==book)throw Error('原世界书已解绑，未修改其他世界书。');
+      return book;
     }
-    assertWorldScope(scope);
+    if(!api.getChar)throw Error('酒馆助手未提供角色世界书查询接口。');
     const bound=await api.getChar('current');
     assertWorldScope(scope);
-    if(hasCharacterBook(bound,book))return;
-    if(!bound || (!api.patchChar && !api.bindChar))throw Error('酒馆助手未提供角色世界书绑定接口。');
-    const additional=[...(bound.additional || []),book];
-    // Only patch additional books when possible. Rebinding by avatar ID is
-    // rejected by TavernHelper even though its read API accepts avatar IDs.
-    if(api.patchChar)await api.patchChar({additional});
-    else await api.bindChar('current',{primary:bound.primary || null,additional});
-    assertWorldScope(scope);
-    const updated=await api.getChar('current');
-    assertWorldScope(scope);
-    if(!hasCharacterBook(updated,book))throw Error('世界书「'+book+'」未绑定到当前角色，请重试。');
+    const primary=typeof bound==='string'?bound:bound?.primary;
+    const additional=Array.isArray(bound?.additional)?bound.additional.filter(Boolean):[];
+    if(previous){
+      if(previous===primary || additional.includes(previous))return previous;
+      throw Error('原世界书已解绑，未修改其他世界书。');
+    }
+    // Skip a former automatically created book when choosing an extra book.
+    const oldSuffix=' - '+hashVisual(scope.key).toString(36);
+    const book=primary || additional.find(name=>!(name.startsWith('聊天气泡 - ') && name.endsWith(oldSuffix)));
+    if(!book)throw Error('请先在当前角色卡绑定世界书，插件不会自动建书。');
+    return book;
   }
   async function applyWorldbook(scope, content, disable=false) {
     if(worldWriteBusy) throw Error('世界书正在更新，请稍后再试。');
@@ -3255,18 +3343,9 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     worldWriteBusy=true;
     try {
       const profile=chatProfile(scope);
-      const dedicated='聊天气泡 - '+scope.name.replace(/[\\/:*?"<>|]/g,'-').slice(0,60)+' - '+hashVisual(scope.key).toString(36);
-      let book;
-      if(scope.group) {
-        book=await api.chat?.('current');
-        assertWorldScope(scope);
-        if (!book && !disable && api.createChat) book=await api.createChat('current',dedicated+'-'+hashVisual(scope.chatId).toString(36));
-        assertWorldScope(scope);
-      } else {
-        book=profile.worldbook || (disable ? '' : dedicated);
-        if(!disable)await ensureCharacterBook(api,scope,book);
-      }
-      if(!book) throw Error('未找到本脚本的世界书。');
+      const previous=activeWorldbook(profile,scope);
+      if(disable && !previous)throw Error('尚未写入世界书规则。');
+      const book=await currentWorldbook(api,scope,disable?previous:'');
       assertWorldScope(scope);
       const mode=disable?'disable':'publish';
       await api.update(book,entries=>{
@@ -3274,7 +3353,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         const index=managedRuleIndex(entries),existing=entries[index];
         const next=entries.slice();
         if(disable && !existing)throw Error('未找到本插件的输出规则。');
-        if(existing)next[index]=disable?{...existing,enabled:false}:{...existing,...constantEntry(existing.uid,existing.name,content)};
+        if(existing)next[index]=disable?{...existing,enabled:false}:{...existing,...constantEntry(existing.uid,managedBookEntry,content)};
         else next.push(constantEntry(nextBookUid(entries),managedBookEntry,content));
         return patchStickerEntries(next,profile.rules,mode);
       });
@@ -3292,7 +3371,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         patch.groupWorldbooks=groupWorldbooks;
       } else patch.worldbook=disable?'':book;
       saveProfile(scope,patch);
-      return {book,...stickers};
+      return {book,...stickers,previous:previous!==book?previous:''};
     } finally { worldWriteBusy=false; }
   }
   function activeWorldbook(profile,scope) {
@@ -3446,57 +3525,54 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   }
 
   const controlCss = `
-#susujji-beauty-v5 .studio-shell{gap:10px;margin:0}
-#susujji-beauty-v5 .studio-tabs{display:grid;grid-template-columns:repeat(4,1fr);background:#e8ece9;border-radius:10px;padding:3px;gap:2px}
-#susujji-beauty-v5 .studio-tabs button{background:none;border:0;padding:8px 1px;border-radius:8px;font:600 13px system-ui;color:#53635b}
-#susujji-beauty-v5 .studio-tabs button[aria-pressed=true]{background:#254c40;color:white}
-#susujji-beauty-v5 .studio-page[hidden]{display:none!important}
-#susujji-beauty-v5 .studio-gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-#susujji-beauty-v5 .studio-tile{min-width:0;border:1px solid #d7ddda;background:#fff;border-radius:11px;overflow:hidden;padding:0;color:#263f35;text-align:left;cursor:pointer}
-#susujji-beauty-v5 .studio-tile[aria-pressed=true]{outline:2px solid #37715a;outline-offset:-2px}
-#susujji-beauty-v5 .studio-canvas{display:grid;place-items:center;min-height:86px}
-#susujji-beauty-v5 .studio-sample{text-align:center;font-size:13px;line-height:1.5}
-#susujji-beauty-v5 .studio-caption{display:block;padding:6px 10px;font-weight:650}
-#susujji-beauty-v5 .studio-actions.susu-config-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;position:sticky;bottom:0;padding:8px;background:var(--susu-surface);border:1px solid var(--susu-line);border-radius:9px;z-index:3}
-#susujji-beauty-v5 .studio-actions.susu-config-actions button{color:white;background:#254c40;min-height:34px}
-#susujji-beauty-v5 .studio-page>.susu-config-card+.susu-config-card{margin-top:8px}
-#susujji-beauty-v5 .studio-shell .susu-bubble-sample{margin:0}
-#susujji-beauty-v5 .studio-preview-options{margin-top:4px;font-size:12px}
+#tcb-settings-panel .studio-shell{gap:10px;margin:0}
+#tcb-settings-panel .studio-tabs{display:grid;grid-template-columns:repeat(4,1fr);background:#e8ece9;border-radius:10px;padding:3px;gap:2px}
+#tcb-settings-panel .studio-tabs button{background:none;border:0;padding:8px 1px;border-radius:8px;font:600 13px system-ui;color:#53635b}
+#tcb-settings-panel .studio-tabs button[aria-pressed=true]{background:#254c40;color:white}
+#tcb-settings-panel .studio-page[hidden]{display:none!important}
+#tcb-settings-panel .studio-gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#tcb-settings-panel .studio-tile{min-width:0;border:1px solid #d7ddda;background:#fff;border-radius:11px;overflow:hidden;padding:0;color:#263f35;text-align:left;cursor:pointer}
+#tcb-settings-panel .studio-tile[aria-pressed=true]{outline:2px solid #37715a;outline-offset:-2px}
+#tcb-settings-panel .studio-canvas{display:grid;place-items:center;min-height:86px}
+#tcb-settings-panel .studio-sample{text-align:center;font-size:13px;line-height:1.5}
+#tcb-settings-panel .studio-caption{display:block;padding:6px 10px;font-weight:650}
+#tcb-settings-panel .studio-actions.susu-config-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;position:sticky;bottom:0;padding:8px;background:var(--susu-surface);border:1px solid var(--susu-line);border-radius:9px;z-index:3}
+#tcb-settings-panel .studio-actions.susu-config-actions button{color:white;background:#254c40;min-height:34px}
+#tcb-settings-panel .studio-page>.susu-config-card+.susu-config-card{margin-top:8px}
+#tcb-settings-panel .studio-shell .susu-bubble-sample{margin:0}
 
-#susujji-beauty-v5 .susu-config{display:grid;gap:12px;margin:14px 0}
-#susujji-beauty-v5 .susu-config[hidden]{display:none}
-#susujji-beauty-v5 .susu-config h3{margin:0 0 8px}
-#susujji-beauty-v5 .susu-config-card{min-width:0;padding:12px;border:1px solid var(--susu-line);border-radius:10px;background:var(--susu-surface)}
-#susujji-beauty-v5 details.susu-config-card>summary{cursor:pointer;color:var(--susu-text);font-weight:650}
-#susujji-beauty-v5 details.susu-config-card[open]>summary{margin-bottom:10px}
-#susujji-beauty-v5 .susu-config-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
-#susujji-beauty-v5 .susu-config-grid .wide{grid-column:1/-1}
-#susujji-beauty-v5 .susu-config label{display:grid;gap:3px;min-width:0;font-size:12px;color:var(--susu-muted)}
-#susujji-beauty-v5 .susu-config :is(input:not([type=color]),select){box-sizing:border-box;min-width:0;width:100%;min-height:32px;padding:4px 7px;border:1px solid var(--susu-line);border-radius:7px;background:var(--susu-bg);color:var(--susu-text);font:inherit;font-size:13px}
-#susujji-beauty-v5 .susu-config input[type=color]{width:32px;height:32px;padding:2px;border:1px solid var(--susu-line);border-radius:6px;background:var(--susu-bg)}
-#susujji-beauty-v5 .susu-config .susu-field-picker{display:grid;grid-template-columns:32px minmax(0,1fr);gap:5px}
-#susujji-beauty-v5 .susu-config input[hidden]{display:none}
-#susujji-beauty-v5 .susu-config-actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:8px 0 0}
-#susujji-beauty-v5 .susu-config-actions button,#susujji-beauty-v5 .susu-config button[data-choice]{border:1px solid var(--susu-line);padding:5px 9px;border-radius:7px;background:var(--susu-bg);color:var(--susu-text);font:inherit;font-size:12px;cursor:pointer}
-#susujji-beauty-v5 .susu-config-actions button:disabled{opacity:.5;cursor:default}
-#susujji-beauty-v5 .susu-config-status{margin:0;color:var(--susu-muted);font-size:12px;overflow-wrap:anywhere}
-#susujji-beauty-v5 .susu-config-status[data-error="true"]{color:#ba4258}
-#susujji-beauty-v5 .susu-config-actions [data-palette]{display:inline-flex;align-items:center;gap:5px}
-#susujji-beauty-v5 .susu-config-actions [data-palette] i{width:21px;height:14px;border:1px solid #8894a466;border-radius:4px}
-#susujji-beauty-v5 .susu-scope-text{font-size:13px;font-weight:650;color:var(--susu-text);overflow-wrap:anywhere}
-#susujji-beauty-v5 .susu-actor-list{gap:4px;margin:0}
-#susujji-beauty-v5 .susu-actor-list details.susu-config-card{padding:5px 9px}
-#susujji-beauty-v5 .susu-actor-list details.susu-config-card[open]{padding:9px}
-#susujji-beauty-v5 .susu-bubble-sample{margin:9px 0 0;padding:3px 8px;border-radius:8px;background:var(--susu-bg)}
-#susujji-beauty-v5 .susu-bubble-sample iframe{display:block;width:100%;height:54px;border:0}
-#susujji-beauty-v5 .susu-preview-anchor{position:sticky;top:0;z-index:4;margin:0 0 8px}
-#susujji-beauty-v5 .susu-preview-anchor .susu-config-card{padding:8px 12px;box-shadow:0 4px 10px #26313f13}
-#susujji-beauty-v5 .susu-preview-anchor h3{margin-bottom:4px}
-@media(max-height:575px){#susujji-beauty-v5 .susu-preview-anchor{position:static}}
-#susujji-beauty-v5 .susu-config label.susu-draft-label{display:flex;align-items:center;gap:7px;margin-top:7px}
-#susujji-beauty-v5 .susu-config label.susu-draft-label input{width:auto;min-height:0}
-#susujji-beauty-v5 .susu-config-actions .susu-ornament-choice[aria-pressed="true"]{background:#e7f3ef;border-color:#6b9e91;color:#173c34}
-#susujji-beauty-v5 .susu-config-actions input[data-coc-file]{display:none}
+#tcb-settings-panel .susu-config{display:grid;gap:12px;margin:14px 0}
+#tcb-settings-panel .susu-config[hidden]{display:none}
+#tcb-settings-panel .susu-config h3{margin:0 0 8px}
+#tcb-settings-panel .susu-config-card{min-width:0;padding:12px;border:1px solid var(--susu-line);border-radius:10px;background:var(--susu-surface)}
+#tcb-settings-panel details.susu-config-card>summary{cursor:pointer;color:var(--susu-text);font-weight:650}
+#tcb-settings-panel details.susu-config-card[open]>summary{margin-bottom:10px}
+#tcb-settings-panel .susu-config-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+#tcb-settings-panel .susu-config-grid .wide{grid-column:1/-1}
+#tcb-settings-panel .susu-config label{display:grid;gap:3px;min-width:0;font-size:12px;color:var(--susu-muted)}
+#tcb-settings-panel .susu-config :is(input:not([type=color]),select){box-sizing:border-box;min-width:0;width:100%;min-height:32px;padding:4px 7px;border:1px solid var(--susu-line);border-radius:7px;background:var(--susu-bg);color:var(--susu-text);font:inherit;font-size:13px}
+#tcb-settings-panel .susu-config input[type=color]{width:32px;height:32px;padding:2px;border:1px solid var(--susu-line);border-radius:6px;background:var(--susu-bg)}
+#tcb-settings-panel .susu-config .susu-field-picker{display:grid;grid-template-columns:32px minmax(0,1fr);gap:5px}
+#tcb-settings-panel .susu-config input[hidden]{display:none}
+#tcb-settings-panel .susu-config-actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:8px 0 0}
+#tcb-settings-panel .susu-config-actions button,#tcb-settings-panel .susu-config button[data-choice]{border:1px solid var(--susu-line);padding:5px 9px;border-radius:7px;background:var(--susu-bg);color:var(--susu-text);font:inherit;font-size:12px;cursor:pointer}
+#tcb-settings-panel .susu-config-actions button:disabled{opacity:.5;cursor:default}
+#tcb-settings-panel .susu-config-status{margin:0;color:var(--susu-muted);font-size:12px;overflow-wrap:anywhere}
+#tcb-settings-panel .susu-config-status[data-error="true"]{color:#ba4258}
+#tcb-settings-panel .susu-config-actions [data-palette]{display:inline-flex;align-items:center;gap:5px}
+#tcb-settings-panel .susu-config-actions [data-palette] i{width:21px;height:14px;border:1px solid #8894a466;border-radius:4px}
+#tcb-settings-panel .susu-scope-text{font-size:13px;font-weight:650;color:var(--susu-text);overflow-wrap:anywhere}
+#tcb-settings-panel .susu-actor-list{gap:4px;margin:0}
+#tcb-settings-panel .susu-actor-list details.susu-config-card{padding:5px 9px}
+#tcb-settings-panel .susu-actor-list details.susu-config-card[open]{padding:9px}
+#tcb-settings-panel .susu-bubble-sample{margin:9px 0 0;padding:3px 8px;border-radius:8px;background:var(--susu-bg)}
+#tcb-settings-panel .susu-bubble-sample iframe{display:block;width:100%;height:54px;border:0}
+#tcb-settings-panel .susu-preview-anchor{position:sticky;top:0;z-index:4;margin:0 0 8px}
+#tcb-settings-panel .susu-preview-anchor .susu-config-card{padding:8px 12px;box-shadow:0 4px 10px #26313f13}
+#tcb-settings-panel .susu-preview-anchor h3{margin-bottom:4px}
+@media(max-height:575px){#tcb-settings-panel .susu-preview-anchor{position:static}}
+#tcb-settings-panel .susu-config-actions .susu-ornament-choice[aria-pressed="true"]{background:#e7f3ef;border-color:#6b9e91;color:#173c34}
+#tcb-settings-panel .susu-config-actions input[data-coc-file]{display:none}
 `;
   function mountChatControls(panel, beauty, phone) {
     const openedScope = currentScope();
@@ -3562,50 +3638,30 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const library = select({'':'选择已保存的主题'});
     const applyTo=select({'all':'整个档案'},'all');
     const planTarget=select({'all':'整个档案'},'all');
-    const previewActor=select({},'');
-    const previewMode=select({draft:'当前编辑',applied:'已应用的外观'},'draft');
-    previewMode.dataset.susuPreviewMode='';
-    const previewStatus=element('p','susu-config-status');
     const preview=element('div','susu-bubble-sample');
     const previewFrame=element('iframe');
     previewFrame.title='角色气泡实时预览';
     previewFrame.dataset.previewSide='actor';
     previewFrame.dataset.previewMode='draft';
     preview.append(previewFrame);
-    const draftToggle=input('checkbox');
-    draftToggle.dataset.susuThemeDraft='';
-    draftToggle.setAttribute('aria-label','仅在预览中编辑');
-    const draftLabel=element('label','susu-draft-label');
-    draftLabel.append(draftToggle,element('span','','仅在预览中编辑'));
-    draftToggle.addEventListener('change',()=>{
-      previewMode.value='draft';
-      phone.previewOnly(draftToggle.checked);
-      updatePreview();
-    });
     function rebuildRoleMenus() {
       const targets=actorTargets(openedScope,chatProfile(openedScope).appearance);
       const options=Object.fromEntries(targets.map(target=>[target.id,target.label]));
       const targetsWithAll={all:'整个档案',...options};
-      for(const [node,list,fallback] of [[previewActor,options,'char'],[applyTo,targetsWithAll,'all'],[planTarget,targetsWithAll,'all']]) {
+      for(const [node,list,fallback] of [[applyTo,targetsWithAll,'all'],[planTarget,targetsWithAll,'all']]) {
         const value=Object.hasOwn(list,node.value) ? node.value : fallback;
         node.replaceChildren(...select(list,value).children);
         node.value=value;
       }
     }
     function updatePreview() {
-      const profile=chatProfile(openedScope);
-      const target=actorTargets(openedScope,profile.appearance).find(target=>target.id===previewActor.value);
-      previewFrame.dataset.previewTarget=previewActor.value;
-      previewFrame.dataset.previewMode=previewMode.value;
-      const assigned=target?.actor.bubbleTheme || (target?.id.startsWith('npc:') ? profile.appearance.roles.npc.bubbleTheme : null);
-      previewStatus.textContent=assigned ? '角色主题 · '+(assigned.name || '当前编辑') : '角色主题 · 跟随档案';
+      previewFrame.dataset.previewTarget=applyTo.value;
       phone.sync();
     }
-    previewActor.addEventListener('change',updatePreview);
-    previewMode.addEventListener('change',updatePreview);
     applyTo.addEventListener('change',()=>{
-      if(applyTo.value!=='all') previewActor.value=applyTo.value;
-      updatePreview();
+      // Keep a pending edit when changing its destination.
+      if(previewFrame.dataset.previewMode==='applied')loadAppliedTheme();
+      else updatePreview();
     });
     const listThemes = () => {
       const saved = readLocal(themeLibraryKey,[]);
@@ -3631,17 +3687,17 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         }
         if(item.paints) for(const [role,actor] of Object.entries(appearance.roles)) actor.paint=cleanPaint(item.paints[role]);
         saveProfile(scope,{theme:phone.normalize(item.theme),appearance:cleanAppearance(appearance)});
-        previewMode.value='applied';
         setStatus(appearanceStatus,item.name?'已应用主题「'+item.name+'」。':'已应用到整个档案。');
       } else {
         const target=actorTargets(scope,appearance).find(target=>target.id===applyTo.value);
         if(!target) throw Error('请选择要应用主题的角色。');
         target.actor.bubbleTheme=phone.actorTheme(item.theme,item.name || presetTitle || '当前编辑',target.id==='user');
         saveProfile(scope,{appearance:cleanAppearance(appearance)});
-        previewActor.value=target.id;
-        previewMode.value='applied';
         setStatus(appearanceStatus,'已将「'+(item.name || '当前编辑')+'」应用给 '+target.name+'。');
       }
+      const name=item.name || themeName.value;
+      loadAppliedTheme();
+      if(name)themeName.value=presetTitle=name;
       refreshAppearance();
     }
     const themeActions=element('div','susu-config-actions');
@@ -3672,7 +3728,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         if(!target) throw Error('请先在应用范围选择一个角色。');
         target.actor.bubbleTheme=null;
         saveProfile(scope,{appearance:cleanAppearance(appearance)});
-        previewMode.value='applied';
+        loadAppliedTheme();
         refreshAppearance();
         setStatus(appearanceStatus,'已清除 '+target.name+' 的专属主题。');
       })),
@@ -3689,27 +3745,37 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     themeInputs.append(title('主题名称',themeName),title('已保存的主题',library),title('应用范围',applyTo,true));
     themeBox.append(themeInputs,themeActions,appearanceStatus); refreshLibrary();
     const rolePreview=card('气泡预览');
-    const previewOptions=element('div','susu-config-grid');
-    previewOptions.append(title('预览角色',previewActor),title('预览内容',previewMode));
-    rolePreview.append(previewOptions,draftLabel,preview,previewStatus);
     rolePreview.classList.add('susu-live');
     rebuildRoleMenus();
-    const colorBox=card('双人配色',true), palette=element('div','susu-config-actions studio-palette');
-    for(const [label,[recvBg,ownerBg]] of Object.entries(themeColors)) {
+    const colorBox=card('配色',true), palette=element('div','susu-config-actions studio-palette');
+    for(const name of ['',...Object.keys(themeColors)]){
+      const label=name || '原始配色';
+      const scheme=name && themePalette(name);
       const control=button(label,report(appearanceStatus,()=>{
         scoped();
-        previewMode.value='draft';
-        phone.save({recvBg,ownerBg,recvPreset:'custom',ownerPreset:'custom',paint:cleanPaint({...phone.editorTheme().paint,bg:'',text:'',border:''})});
-        updatePreview();syncPaintFields();
-        for (const other of palette.children) other.setAttribute('aria-pressed',String(other===control));
+        const current=phone.editorTheme();
+        const colors=studioById.get(current.ornament)?.colors;
+        const {base,ink,rim}=scheme || {base:colors?.[2],ink:colors?.[3],rim:colors?.[4]};
+        phone.save({
+          colorway:name,recvBg:base || themeSeed.recvBg,ownerBg:base || themeSeed.ownerBg,
+          recvPreset:'custom',ownerPreset:'custom',
+          paint:cleanPaint({...current.paint,bg:'',text:ink || '',border:rim || ''}),
+        });
+        syncPaintFields();
+        updatePreview();
         setStatus(appearanceStatus,'正在预览「'+label+'」。');
       }));
-      const swatch=element('i');
-      swatch.style.background='linear-gradient(90deg,'+recvBg+' 50%,'+ownerBg+' 50%)';
-      swatch.setAttribute('aria-hidden','true');
-      control.prepend(swatch); control.dataset.palette='1'; palette.append(control);
+      if(scheme){
+        const swatch=element('i');
+        swatch.style.background='linear-gradient(110deg,'+scheme.base+' 45%,'+scheme.rim+' 45% 75%,'+scheme.ink+' 75%)';
+        swatch.setAttribute('aria-hidden','true');
+        control.prepend(swatch);
+      }
+      control.dataset.palette=name;
+      palette.append(control);
     }
-    colorBox.append(palette);
+    colorBox.open=true;
+    colorBox.append(element('p','susu-plan-hint','保留当前造型，统一调整气泡底色、文字、边框和图案。'),palette);
     const streamBox=card('聊天显示');
     const headingBox=card('群聊标题');
     const layoutStatus=element('p','susu-config-status');
@@ -3880,10 +3946,9 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     for(const [id,label,base,ink,edge,swatch,radius] of studioPresets) {
       const tile=button('',()=>{
         presetTitle=label; themeName.value=label;
-        draftToggle.checked=true; phone.previewOnly(true);
-        previewMode.value='draft';
-        phone.save({ornament:id,font:'auto',style:'original',effect:'solid',floating:false,recvBg:base,ownerBg:base,recvPreset:'custom',ownerPreset:'custom',paint:cleanPaint({text:ink,border:edge,radius})});
-        for(const item of palette.children) item.setAttribute('aria-pressed','false');
+        phone.previewOnly(true);
+        previewFrame.dataset.previewMode='draft';
+        phone.save({ornament:id,colorway:'',font:'auto',style:'original',effect:'solid',floating:false,recvBg:base,ownerBg:base,recvPreset:'custom',ownerPreset:'custom',paint:cleanPaint({text:ink,border:edge,radius})});
         setStatus(appearanceStatus,'');
         updatePreview(); syncPaintFields();
         for(const t of gallery.children)t.setAttribute('aria-pressed',String(t===tile));
@@ -3919,16 +3984,16 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     });
     family.onchange=()=>{
       const font=family.value;
-      draftToggle.checked=true;phone.previewOnly(true);phone.save({font});
-      previewMode.value='draft';showFont();updatePreview();
+      phone.previewOnly(true);phone.save({font});
+      previewFrame.dataset.previewMode='draft';showFont();updatePreview();
     };
     fontGrid.append(title('本设备总开关',master),title('当前主题',family));
     fontsBox.append(fontGrid,fontHint);
     const finishes=card('气泡材质'),shelf=element('div','finish-shelf');
     for(const [key,text] of Object.entries(finishNames)){
       const tile=button('',()=>{
-        draftToggle.checked=true;phone.previewOnly(true);
-        phone.save({finish:key});previewMode.value='draft';syncPaintFields();updatePreview();
+        phone.previewOnly(true);
+        phone.save({finish:key});previewFrame.dataset.previewMode='draft';syncPaintFields();updatePreview();
       });
       const sample=element('span','finish-sample','晚安');
       applyFinish(sample,key,false);tile.dataset.finish=key;
@@ -3940,13 +4005,14 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const next=cleanPaint({...phone.editorTheme().paint,[key]:value});
       if(value && !next[key]) {control.setCustomValidity('请检查颜色或尺寸格式');control.reportValidity();return;}
       control.setCustomValidity('');
-      phone.save({paint:next}); previewMode.value='draft'; updatePreview();
+      phone.save({paint:next}); previewFrame.dataset.previewMode='draft'; updatePreview();
     }
     function syncPaintFields(){
       showFont();
       const theme=phone.editorTheme(), paint=theme.paint || {};
       for(const tile of shelf.children)tile.setAttribute('aria-pressed',String(tile.dataset.finish===finishOf(theme.finish)));
-      const sideColor=previewActor.value==='user'?theme.ownerBg:theme.recvBg;
+      for(const option of palette.children)option.setAttribute('aria-pressed',String(option.dataset.palette===colorwayName(theme.colorway)));
+      const sideColor=applyTo.value==='user'?theme.ownerBg:theme.recvBg;
       for(const [key,{control,picker}] of Object.entries(paintInputs)) {
         control.value=paint[key] || '';
         if(key==='bg') control.placeholder='跟随主题 · '+sideColor;
@@ -3964,46 +4030,50 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       group.append(control);fields.append(title(label,group));paintInputs[key]={control,picker};
       control.addEventListener('change',()=>{saveField(key,control.value.trim(),control);if(picker && /^#[\da-f]{6}$/i.test(control.value))picker.value=control.value;});
     }
-    const loadRole=button('载入预览角色的外观',report(appearanceStatus,()=>{
-      const scope=scoped(), profile=chatProfile(scope);
-      const target=actorTargets(scope,profile.appearance).find(item=>item.id===previewActor.value);
-      if(!target) return;
-      const actor=target.id.startsWith('npc:') ? actorResolver(scope,profile.appearance)(target.name) : target.actor;
-      const saved=actor.bubbleTheme;
-      const base=phone.read();
-      const paint=saved ? saved.paint : {...actor.paint,...Object.fromEntries(Object.entries(base.paint).filter(([,v])=>v))};
-      const theme=saved ? {font:saved.font,finish:saved.finish,style:saved.style,effect:saved.effect,ornament:saved.ornament,floating:saved.floating,recvBg:saved.tone,ownerBg:saved.tone,recvPreset:'custom',ownerPreset:'custom'} : base;
-      phone.previewOnly(true);
-      phone.save({...theme,paint:cleanPaint(paint)});
-      presetTitle=saved?.name || target.name+'的气泡';
+    function loadAppliedTheme(){
+      const scope=scoped(),profile=chatProfile(scope),base=phone.read();
+      const target=actorTargets(scope,profile.appearance).find(item=>item.id===applyTo.value);
+      const actor=target?.id.startsWith('npc:') ? actorResolver(scope,profile.appearance)(target.name) : target?.actor;
+      const saved=actor?.bubbleTheme;
+      const theme=saved ? {
+        ...base,...saved,recvBg:saved.tone,ownerBg:saved.tone,recvPreset:'custom',ownerPreset:'custom',
+        effectColors:{},
+      } : base;
+      if(actor && !saved){
+        const paint={...actor.paint};
+        if(base.colorway)delete paint.bg;
+        for(const [key,value] of Object.entries(base.paint))if(value)paint[key]=value;
+        theme.paint=paint;
+      }
+      phone.previewOnly(true,phone.normalize(theme));
+      presetTitle=saved?.name || (target ? target.name+'的气泡' : '');
       themeName.value=presetTitle;
-      applyTo.value=target.id;
-      for(const tile of gallery.children) tile.setAttribute('aria-pressed','false');
-      previewMode.value='draft';syncPaintFields();updatePreview();
-      setStatus(appearanceStatus,'已载入 '+target.name+' 的外观。');
+      for(const tile of gallery.children)tile.setAttribute('aria-pressed',String(tile.dataset.themeId===theme.ornament));
+      previewFrame.dataset.previewMode='applied';
+      syncPaintFields();
+      updatePreview();
+    }
+    const loadRole=button('载入所选角色的外观',report(appearanceStatus,()=>{
+      if(applyTo.value==='all')throw Error('请先在应用范围选择一个角色。');
+      loadAppliedTheme();
+      setStatus(appearanceStatus,'已载入所选角色的外观。');
     }));
-    paintBox.append(fields);pages.paint.append(fontsBox,finishes,paintBox,colorBox);
+    paintBox.append(fields);pages.paint.append(colorBox,fontsBox,finishes,paintBox);
     const layoutPage=element('div','susu-config susu-layout-page');
     layoutPage.append(streamBox,headingBox,layoutBox,layoutStatus);layoutBox.open=true;pages.saved.append(themeBox);
     const actionRow=element('div','studio-actions susu-config-actions');
     const applyLabel=applyTo.closest('label');
     const applyButton=[...themeActions.children].find(b=>b.textContent==='应用当前编辑');
     actionRow.append(applyLabel,applyButton,appearanceStatus);
-    const previewMore=element('details','studio-preview-options');
-    previewMore.append(element('summary','','预览选项'),previewOptions,previewStatus,loadRole,draftLabel);
-    const lengthToggle=element('div','susu-sample-length');
-    lengthToggle.setAttribute('role','group');
-    lengthToggle.setAttribute('aria-label','预览长度');
-    for(const [length,label] of [['short','短句'],['long','长句']]){
-      const option=button(label,()=>{
-        previewFrame.dataset.length=length;
-        for(const item of lengthToggle.children)item.setAttribute('aria-pressed',String(item===option));
-        updatePreview();
-      });
-      option.setAttribute('aria-pressed',String(length==='short'));
-      lengthToggle.append(option);
-    }
-    rolePreview.replaceChildren(preview,lengthToggle,previewMore);
+    themeActions.prepend(loadRole);
+    const lengthToggle=button('长句',()=>{
+      const long=previewFrame.dataset.length!=='long';
+      previewFrame.dataset.length=long?'long':'short';
+      lengthToggle.textContent=long?'短句':'长句';
+      updatePreview();
+    });
+    lengthToggle.className='susu-sample-length';
+    rolePreview.replaceChildren(preview,lengthToggle);
 
     studio.append(toolbar,rolePreview,...Object.values(pages),actionRow);
     beauty.append(studio,layoutPage);showStudio('gallery');buildLayout();
@@ -4017,21 +4087,14 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const saveRow=element('div','susu-config-actions susu-floor-range');
     const schemeFields=element('div','susu-config-grid');
     const schemeActions=element('div','susu-config-actions');
-    const schemeHint=element('p','susu-plan-hint','保存已应用的气泡、字体、排版、人物和头像框。方案按角色或群聊保存在本机。');
+    const schemeHint=element('p','susu-plan-hint','方案按角色卡或群聊保存。应用整套方案会同时更新所有卡共用的人物、头像和专属主题。');
     function currentAppearance(scope){
       const {theme,appearance}=chatProfile(scope);
-      return {format:'susujji-chat-appearance',version:1,theme:phone.normalize(theme),appearance};
+      return {format:'tavern-chat-bubbles-appearance',version:1,theme:phone.normalize(theme),appearance};
     }
     function refreshSchemePreview(target='all'){
-      if(target==='all'){
-        const theme=phone.read();
-        phone.previewOnly(true,theme);
-        presetTitle=themeName.value='';
-        for(const tile of gallery.children)tile.setAttribute('aria-pressed',String(tile.dataset.themeId===theme.ornament));
-        syncPaintFields();
-      }else previewActor.value=target;
       applyTo.value=target;
-      previewMode.value='applied';
+      loadAppliedTheme();
       refreshAppearance();
     }
     async function listSchemes(selected=''){
@@ -4106,7 +4169,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const file=input('file'); file.accept='.json,.txt,.cfg,.ini'; file.hidden=true;
     function applyImported(payload) {
       const scope=scoped();
-      if(payload?.format==='susujji-chat-appearance' && payload.version===1 && payload.appearance && payload.theme) {
+      if(['tavern-chat-bubbles-appearance','susujji-chat-appearance'].includes(payload?.format) && payload.version===1 && payload.appearance && payload.theme) {
         saveProfile(scope,{theme:phone.normalize(payload.theme),appearance:cleanAppearance(payload.appearance)});
         return;
       }
@@ -4201,16 +4264,14 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         if(!known.has(key)) fresh.push({name});
       }
       if(!detected.size) throw Error('没有读到 CoC6 角色名。可在骰盅保存角色后重试，或导入角色备份 JSON。');
-      const added=fresh.slice(0,Math.max(0,80-appearance.npcs.length));
-      if(added.length) {
-        appearance.npcs.push(...added);
+      if(fresh.length) {
+        appearance.npcs.push(...fresh);
         saveProfile(scope,{appearance:cleanAppearance(appearance)});
         refreshAppearance();
       }
-      const duplicates=detected.size-fresh.length, remaining=fresh.length-added.length;
-      const summary=['已导入 '+added.length+' 个 CoC6 角色名'];
+      const duplicates=detected.size-fresh.length;
+      const summary=['已导入 '+fresh.length+' 个 CoC6 角色名'];
       if(duplicates) summary.push(duplicates+' 个已有角色');
-      if(remaining) summary.push('NPC 名单已满，剩余 '+remaining+' 个');
       setStatus(status,summary.join('，')+'。');
     }
     cocFile.addEventListener('change',report(status,async()=>{
@@ -4233,7 +4294,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const actorThumbs=new Map();
     function buildActors() {
       actorThumbs.clear();
-      actorList.replaceChildren();
+      actorList.replaceChildren(element('p','susu-plan-hint','所有角色卡和群聊共用人物、头像和角色专属主题。修改后会同步生效。'));
       const {appearance}=chatProfile(openedScope);
       for(const [key,label] of Object.entries(roleLabels)) {
         actorList.append(actorEditor(label,appearance.roles[key],key,undefined,undefined,appearance.layout.nameStyle));
@@ -4316,7 +4377,6 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
             if (!record.name) throw Error('请填写 NPC 名称。');
             if (appearance.npcs.some((saved,i)=>i!==index && nameKey(saved.name)===nameKey(record.name))) throw Error('这个 NPC 已经有一份设置。');
             if (index < 0) {
-              if(appearance.npcs.length >= 80) throw Error('当前档案已保存 80 个 NPC。');
               appearance.npcs.push(record);
             } else appearance.npcs[index]=record;
           } else appearance.roles[key]=record;
@@ -4330,7 +4390,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       );
       if (key==='npcEntry' && index>=0) actions.append(button('删除 NPC',report(status,()=>{
         const scope=scoped(), appearance=chatProfile(scope).appearance;
-        if (!host.confirm('删除「'+actor.name+'」的人物设置？')) return;
+        if (!host.confirm('从所有卡共用的名单中删除「'+actor.name+'」？')) return;
         appearance.npcs.splice(index,1);
         saveProfile(scope,{appearance}); refreshAppearance(); setStatus(status,'已删除 '+actor.name+' 的设置。');
       })));
@@ -4483,7 +4543,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         const saved=id.startsWith('npc:')?appearance.npcs[Number(id.slice(4))]:appearance.roles[id];
         if(saved) applyPortraitFrame(thumb,id.startsWith('npc:') && saved.avatarFrame==='inherit'?appearance.roles.npc.avatarFrame:saved.avatarFrame,false,(saved.frameAccent ?? (id.startsWith('npc:')?appearance.roles.npc.frameAccent:true))!==false);
       }
-      previewActor.value=target.id;updatePreview();
+      updatePreview();
       const hidden=appearance.layout.avatars==='off';
       const muted=host.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       setStatus(pfNotice,'已保存 · '+target.name+(hidden?'。排版中已隐藏头像。':'')+(muted?' 系统已开启减少动态效果。':''));
@@ -4507,7 +4567,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       tab.setAttribute('aria-pressed',String(target===actorList));roleTabs.append(tab);
     }
     roleTools.hidden=true;roles.append(roleTabs,actorList,framePane,roleTools);
-    phone.previewOnly(true); updatePreview();
+    loadAppliedTheme();
     return roles;
   }
   async function readAvatar(file) {
@@ -4596,7 +4656,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   }
 
   const navigationCss=`
-#susujji-beauty-v5{
+#tcb-settings-panel{
   --susu-bg:#f6f5f9;--susu-surface:#fff;--susu-text:#242139;--susu-muted:#6c687e;
   --susu-line:#e4e1ec;--susu-accent:#5743ab;--susu-soft:#ece8fb;--susu-on-accent:#fff;
   width:min(710px,96vw);max-width:96vw;height:min(840px,92dvh);max-height:92dvh;
@@ -4604,169 +4664,164 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   padding:0!important;font:14px/1.5 "Microsoft YaHei",system-ui,sans-serif;
   box-shadow:0 20px 70px #18122c38;background:var(--susu-bg);color:var(--susu-text)
 }
-#susujji-beauty-v5::backdrop{background:#14112275;backdrop-filter:blur(5px)}
-#susujji-beauty-v5 .susu-shell-head{
+#tcb-settings-panel::backdrop{background:#14112275;backdrop-filter:blur(5px)}
+#tcb-settings-panel .susu-shell-head{
   display:grid;grid-template-columns:minmax(0,1fr) 34px;gap:9px;
   padding:13px 18px 0;position:sticky;top:0;z-index:20;background:var(--susu-surface);
   border-bottom:1px solid var(--susu-line)
 }
-#susujji-beauty-v5 .susu-shell-head>div{min-width:0}
-#susujji-beauty-v5 .susu-shell-head h2{font-size:18px;font-weight:750;letter-spacing:.03em}
-#susujji-beauty-v5 .workspace-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--susu-muted)}
-#susujji-beauty-v5 .susu-shell-head [data-susu-close]{border-radius:50%;background:var(--susu-bg);color:var(--susu-text)}
-#susujji-beauty-v5 .workspace-nav{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
-#susujji-beauty-v5 .workspace-nav button{display:flex;gap:6px;justify-content:center;align-items:center;padding:10px 0 11px;min-height:42px;font-size:14px;font-weight:600;color:var(--susu-muted);border:0;background:none;border-radius:0}
-#susujji-beauty-v5 .workspace-nav button i{font-size:13px}
-#susujji-beauty-v5 .workspace-nav button[aria-pressed=true]{color:var(--susu-accent);box-shadow:inset 0 -3px var(--susu-accent);outline:none}
-#susujji-beauty-v5 :is(.susu-role-page,.susu-layout-page,.susu-modules-page,.susu-beauty-page){padding:14px 18px 18px;margin:0;min-width:0}
-#susujji-beauty-v5 .studio-shell.susu-config,#susujji-beauty-v5 .susu-role-page>.susu-config{margin:0;gap:10px;grid-template-columns:minmax(0,1fr)}
-#susujji-beauty-v5 .susu-config-card{background:var(--susu-surface);border-color:var(--susu-line);padding:15px;border-radius:15px}
-#susujji-beauty-v5 .susu-config-card h3{font-size:15px;margin:0 0 12px}
-#susujji-beauty-v5 .susu-config label{font-size:12px;gap:5px}
-#susujji-beauty-v5 .susu-config-grid{gap:12px}
-#susujji-beauty-v5 .susu-config :is(input:not([type=checkbox]),select){height:38px;border-radius:9px;color:var(--susu-text)}
-#susujji-beauty-v5 input[type=checkbox]{accent-color:var(--susu-accent)}
-#susujji-beauty-v5 .studio-tabs{display:grid;grid-template-columns:none;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:4px;padding:4px;background:#eae8f2;border-radius:13px}
-#susujji-beauty-v5 .studio-tabs button{padding:8px 3px;border-radius:10px;font-weight:600;font-size:13px;color:#6e6984}
-#susujji-beauty-v5 .studio-tabs button[aria-pressed=true]{background:white;color:#493b93;outline:none;box-shadow:0 1px 4px #27184512}
-#susujji-beauty-v5 .susu-live.susu-config-card{display:grid;grid-template-columns:minmax(0,1fr);background:radial-gradient(circle at 85% 10%,#eee8ff,transparent 63%),linear-gradient(125deg,#fdfdff,#e3f0f9);padding:9px 13px}
-#susujji-beauty-v5 .susu-live .susu-bubble-sample{background:none;padding:0;min-width:0}
-#susujji-beauty-v5 .studio-preview-options summary{padding:6px 0;white-space:nowrap}
-#susujji-beauty-v5 .studio-page{container-type:inline-size}
+#tcb-settings-panel .susu-shell-head>div{min-width:0}
+#tcb-settings-panel .susu-shell-head h2{font-size:18px;font-weight:750;letter-spacing:.03em}
+#tcb-settings-panel .workspace-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--susu-muted)}
+#tcb-settings-panel .susu-shell-head [data-susu-close]{border-radius:50%;background:var(--susu-bg);color:var(--susu-text)}
+#tcb-settings-panel .workspace-nav{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+#tcb-settings-panel .workspace-nav button{display:flex;gap:6px;justify-content:center;align-items:center;padding:10px 0 11px;min-height:42px;font-size:14px;font-weight:600;color:var(--susu-muted);border:0;background:none;border-radius:0}
+#tcb-settings-panel .workspace-nav button i{font-size:13px}
+#tcb-settings-panel .workspace-nav button[aria-pressed=true]{color:var(--susu-accent);box-shadow:inset 0 -3px var(--susu-accent);outline:none}
+#tcb-settings-panel :is(.susu-role-page,.susu-layout-page,.susu-modules-page,.susu-beauty-page){padding:14px 18px 18px;margin:0;min-width:0}
+#tcb-settings-panel .studio-shell.susu-config,#tcb-settings-panel .susu-role-page>.susu-config{margin:0;gap:10px;grid-template-columns:minmax(0,1fr)}
+#tcb-settings-panel .susu-config-card{background:var(--susu-surface);border-color:var(--susu-line);padding:15px;border-radius:15px}
+#tcb-settings-panel .susu-config-card h3{font-size:15px;margin:0 0 12px}
+#tcb-settings-panel .susu-config label{font-size:12px;gap:5px}
+#tcb-settings-panel .susu-config-grid{gap:12px}
+#tcb-settings-panel .susu-config :is(input:not([type=checkbox]),select){height:38px;border-radius:9px;color:var(--susu-text)}
+#tcb-settings-panel input[type=checkbox]{accent-color:var(--susu-accent)}
+#tcb-settings-panel .studio-tabs{display:grid;grid-template-columns:none;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:4px;padding:4px;background:#eae8f2;border-radius:13px}
+#tcb-settings-panel .studio-tabs button{padding:8px 3px;border-radius:10px;font-weight:600;font-size:13px;color:#6e6984}
+#tcb-settings-panel .studio-tabs button[aria-pressed=true]{background:white;color:#493b93;outline:none;box-shadow:0 1px 4px #27184512}
+#tcb-settings-panel .susu-live.susu-config-card{display:grid;grid-template-columns:minmax(0,1fr);background:radial-gradient(circle at 85% 10%,#eee8ff,transparent 63%),linear-gradient(125deg,#fdfdff,#e3f0f9);padding:9px 13px}
+#tcb-settings-panel .susu-live .susu-bubble-sample{background:none;padding:0;min-width:0}
+#tcb-settings-panel .studio-page{container-type:inline-size}
 @media(min-height:695px){
-  #susujji-beauty-v5 .susu-live:not(:has(details[open])){position:sticky;top:102px;z-index:4;box-shadow:0 3px 10px #2924400d}
+  #tcb-settings-panel .susu-live{position:sticky;top:102px;z-index:4;box-shadow:0 3px 10px #2924400d}
 }
-#susujji-beauty-v5 .susu-live .studio-preview-options summary{color:#534d6b;font-size:12px;font-weight:600;cursor:pointer}
-#susujji-beauty-v5 .studio-preview-options[open] summary{margin-bottom:8px}
-#susujji-beauty-v5 .studio-preview-options button{border-radius:9px;padding:7px 10px;font-size:13px}
-#susujji-beauty-v5 .studio-filters{display:flex;gap:4px;margin-bottom:7px;flex-wrap:wrap}
-#susujji-beauty-v5 .studio-filters button{font-size:12px;border:0;color:var(--susu-muted);background:none;border-radius:20px;padding:6px 13px}
-#susujji-beauty-v5 .studio-filters button[aria-pressed=true]{background:#292440;color:#fff;outline:none}
-#susujji-beauty-v5 .studio-gallery{grid-template-columns:repeat(auto-fill,minmax(min(100%,104px),1fr));gap:8px}
-#susujji-beauty-v5 .studio-gallery .studio-tile{background:var(--susu-surface);color:var(--susu-text);border-radius:14px;border:1px solid var(--susu-line);padding:0;box-shadow:0 2px 4px #29244005;position:relative}
-#susujji-beauty-v5 .studio-gallery .studio-tile[aria-pressed=true]{outline:2px solid var(--susu-accent);outline-offset:-2px}
-#susujji-beauty-v5 .studio-tile[aria-pressed=true] .studio-caption::after{content:'✓';position:absolute;top:3px;right:3px;display:grid;place-items:center;background:var(--susu-accent);color:white;font-size:10px;width:16px;height:16px;border-radius:50%;font-weight:800}
-#susujji-beauty-v5 .studio-canvas{min-height:0;height:66px;grid-template-columns:minmax(0,1fr);background-image:linear-gradient(145deg,#ffffff58,transparent)}
-#susujji-beauty-v5 .studio-caption{text-align:center;font-size:11.5px;line-height:17px;padding:5px 1px}
-#susujji-beauty-v5 .studio-canvas .studio-sample{transform:scale(.84);white-space:nowrap;max-width:none;justify-self:center}
-#susujji-beauty-v5 .studio-filters.studio-topics{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:3px}
-#susujji-beauty-v5 .studio-filters.studio-topics:not(.pf-filters) button{flex:1 0 36px;min-width:0;padding:8px 2px;white-space:nowrap}
-#susujji-beauty-v5 .susu-config .susu-chat-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 8px;color:var(--susu-text);cursor:pointer}
-#susujji-beauty-v5 .susu-config .susu-chat-toggle input[type=checkbox]{appearance:none;flex:none;width:36px;height:22px;min-height:0;margin:0;padding:3px;border:0;border-radius:12px;background:#858594;cursor:pointer}
-#susujji-beauty-v5 .susu-config .susu-chat-toggle input:checked{background:var(--susu-accent)}
-#susujji-beauty-v5 .susu-chat-toggle input::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
-#susujji-beauty-v5 .susu-chat-toggle input:checked::before{transform:translateX(14px)}
-#susujji-beauty-v5 .susu-config-actions.susu-floor-range{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;margin:13px 0 5px}
-#susujji-beauty-v5 .susu-floor-range label{display:grid;min-width:0;gap:4px}
-#susujji-beauty-v5 .susu-floor-range input{width:100%;min-width:0;box-sizing:border-box;min-height:36px}
-#susujji-beauty-v5 .susu-plan-hint{margin:0;color:var(--susu-muted);font-size:12px;line-height:1.6}
-#susujji-beauty-v5 .susu-plan-files{margin-top:14px;padding-top:10px;border-top:1px solid var(--susu-line);font-size:13px}
-#susujji-beauty-v5 .susu-plan-files summary{cursor:pointer;color:var(--susu-accent)}
-#susujji-beauty-v5 .studio-topics button{flex:none;white-space:nowrap}
-#susujji-beauty-v5 .susu-shell-title-row .susu-power{border:0;background:#ecebf1;color:#666277;border-radius:16px;display:flex;align-items:center;gap:6px;font-size:12px;padding:5px 10px;cursor:pointer}
-#susujji-beauty-v5 .susu-power::before{content:"";width:8px;height:8px;background:currentColor;border-radius:50%}
-#susujji-beauty-v5 .susu-power[aria-checked=true]{color:#226553;background:#e0f5e9}
-#susujji-beauty-v5 .susu-live .susu-sample-length{display:flex;justify-self:center;gap:2px;padding:3px;margin-top:5px;border-radius:20px;background:#6452a510}
-#susujji-beauty-v5 .susu-live .susu-sample-length button[aria-pressed]{background:transparent;box-shadow:none;border:0;color:#625b80;border-radius:16px;font:600 12px/1.4 system-ui;padding:6px 18px;cursor:pointer}
-#susujji-beauty-v5 .susu-live .susu-sample-length button[aria-pressed=true]{background:#6551b523;color:#49379b}
-#susujji-beauty-v5 .susu-live .susu-sample-length button:not(:focus-visible){outline:none}
-#susujji-beauty-v5 .susu-live.susu-config-card:has([data-length=long]){position:static}
-#susujji-beauty-v5 .studio-shell .studio-page .studio-gallery .studio-tile[aria-pressed=true] .studio-caption::after{z-index:3}
-#susujji-beauty-v5 .studio-tile[hidden]{display:none!important}
-#susujji-beauty-v5 .susu-config-actions button,#susujji-beauty-v5 .image-tools{min-height:36px;font-size:13px;padding:7px 11px;border-radius:10px;font-weight:550}
-#susujji-beauty-v5 .susu-config-actions .studio-primary,#susujji-beauty-v5 .studio-actions.susu-config-actions button{background:var(--susu-accent);color:#fff;border:1px solid var(--susu-accent)}
-#susujji-beauty-v5 .studio-actions.susu-config-actions{border-radius:14px;box-shadow:0 -4px 14px #221d3f08;padding:10px;gap:8px;margin:0;bottom:4px}
-#susujji-beauty-v5 .studio-shell[data-studio="saved"] .studio-actions{position:static}
-#susujji-beauty-v5 .studio-actions button{height:38px}
-#susujji-beauty-v5 .susu-config-status:empty{display:none}
-#susujji-beauty-v5 .susu-layout-page>.susu-config-status,#susujji-beauty-v5 .susu-role-page>.susu-config-status{position:sticky;bottom:5px;top:106px;z-index:4;background:var(--susu-soft);padding:8px 12px;border-radius:9px}
-#susujji-beauty-v5 .susu-config-status{grid-column:1/-1;font-size:12px;color:var(--susu-accent);margin:0}
-#susujji-beauty-v5 .studio-palette{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}
-#susujji-beauty-v5 .studio-palette button{display:flex;align-items:center;gap:8px;padding:5px 8px;background:var(--susu-surface);font-size:12px}
-#susujji-beauty-v5 .studio-palette [data-palette] i{border-radius:5px;width:28px;height:22px;flex-shrink:0}
-#susujji-beauty-v5 .susu-actor-list.susu-config{gap:6px}
-#susujji-beauty-v5 .susu-actor-list details.susu-config-card{padding:7px 11px}
-#susujji-beauty-v5 .susu-actor-list details.susu-config-card[open]{padding:11px 13px 14px}
-#susujji-beauty-v5 .portrait-summary{display:flex;align-items:center;gap:10px;font-size:14px;list-style:none}
-#susujji-beauty-v5 .portrait-summary::after{content:'＋';margin-left:auto;color:var(--susu-muted);font-size:17px}
-#susujji-beauty-v5 details[open]>.portrait-summary::after{content:'−'}
-#susujji-beauty-v5 .portrait-thumb{width:34px;height:34px;flex:none;border-radius:11px;background:var(--susu-soft);display:grid;place-items:center;overflow:hidden;color:var(--susu-accent)}
-#susujji-beauty-v5 .portrait-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px}
-#susujji-beauty-v5 .portrait-grid button{display:block;padding:0;width:100%;aspect-ratio:1/1;min-width:0;border-radius:23%;background:none;border:0;overflow:hidden}
-#susujji-beauty-v5 .portrait-grid button[aria-pressed=true]{outline:2px solid var(--susu-accent);outline-offset:2px}
-#susujji-beauty-v5 :is(.portrait-thumb,.portrait-grid) img{display:block;width:100%;height:100%;object-fit:cover}
-#susujji-beauty-v5 .rules-group{margin-top:14px}
-#susujji-beauty-v5 .susu-scope-text,#susujji-beauty-v5 .susu-module-scope{display:none}
-#susujji-beauty-v5 .image-tools{background:var(--susu-surface);border:1px solid var(--susu-line);color:var(--susu-text)}
-#susujji-beauty-v5 .susu-actor-list .susu-config-actions{flex-wrap:wrap}
+#tcb-settings-panel .studio-filters{display:flex;gap:4px;margin-bottom:7px;flex-wrap:wrap}
+#tcb-settings-panel .studio-filters button{font-size:12px;border:0;color:var(--susu-muted);background:none;border-radius:20px;padding:6px 13px}
+#tcb-settings-panel .studio-filters button[aria-pressed=true]{background:#292440;color:#fff;outline:none}
+#tcb-settings-panel .studio-gallery{grid-template-columns:repeat(auto-fill,minmax(min(100%,104px),1fr));gap:8px}
+#tcb-settings-panel .studio-gallery .studio-tile{background:var(--susu-surface);color:var(--susu-text);border-radius:14px;border:1px solid var(--susu-line);padding:0;box-shadow:0 2px 4px #29244005;position:relative}
+#tcb-settings-panel .studio-gallery .studio-tile[aria-pressed=true]{outline:2px solid var(--susu-accent);outline-offset:-2px}
+#tcb-settings-panel .studio-tile[aria-pressed=true] .studio-caption::after{content:'✓';position:absolute;top:3px;right:3px;display:grid;place-items:center;background:var(--susu-accent);color:white;font-size:10px;width:16px;height:16px;border-radius:50%;font-weight:800}
+#tcb-settings-panel .studio-canvas{min-height:0;height:66px;grid-template-columns:minmax(0,1fr);background-image:linear-gradient(145deg,#ffffff58,transparent)}
+#tcb-settings-panel .studio-caption{text-align:center;font-size:11.5px;line-height:17px;padding:5px 1px}
+#tcb-settings-panel .studio-canvas .studio-sample{transform:scale(.84);white-space:nowrap;max-width:none;justify-self:center}
+#tcb-settings-panel .studio-filters.studio-topics{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:3px}
+#tcb-settings-panel .studio-filters.studio-topics:not(.pf-filters) button{flex:1 0 36px;min-width:0;padding:8px 2px;white-space:nowrap}
+#tcb-settings-panel .susu-config .susu-chat-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 8px;color:var(--susu-text);cursor:pointer}
+#tcb-settings-panel .susu-config .susu-chat-toggle input[type=checkbox]{appearance:none;flex:none;width:36px;height:22px;min-height:0;margin:0;padding:3px;border:0;border-radius:12px;background:#858594;cursor:pointer}
+#tcb-settings-panel .susu-config .susu-chat-toggle input:checked{background:var(--susu-accent)}
+#tcb-settings-panel .susu-chat-toggle input::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
+#tcb-settings-panel .susu-chat-toggle input:checked::before{transform:translateX(14px)}
+#tcb-settings-panel .susu-config-actions.susu-floor-range{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;margin:13px 0 5px}
+#tcb-settings-panel .susu-floor-range label{display:grid;min-width:0;gap:4px}
+#tcb-settings-panel .susu-floor-range input{width:100%;min-width:0;box-sizing:border-box;min-height:36px}
+#tcb-settings-panel .susu-plan-hint{margin:0;color:var(--susu-muted);font-size:12px;line-height:1.6}
+#tcb-settings-panel .susu-plan-files{margin-top:14px;padding-top:10px;border-top:1px solid var(--susu-line);font-size:13px}
+#tcb-settings-panel .susu-plan-files summary{cursor:pointer;color:var(--susu-accent)}
+#tcb-settings-panel .studio-topics button{flex:none;white-space:nowrap}
+#tcb-settings-panel .susu-shell-title-row .susu-power{border:0;background:#ecebf1;color:#666277;border-radius:16px;display:flex;align-items:center;gap:6px;font-size:12px;padding:5px 10px;cursor:pointer}
+#tcb-settings-panel .susu-power::before{content:"";width:8px;height:8px;background:currentColor;border-radius:50%}
+#tcb-settings-panel .susu-power[aria-checked=true]{color:#226553;background:#e0f5e9}
+#tcb-settings-panel .susu-live.susu-config-card button.susu-sample-length{justify-self:end;width:auto;margin:4px 0 0;padding:6px 16px;min-height:32px;border-radius:18px;background:#6551b51a;box-shadow:none;border:0;color:#49379b;font:600 12px/1.4 system-ui;cursor:pointer}
+#tcb-settings-panel .susu-live.susu-config-card button.susu-sample-length:active{background:#6551b532}
+#tcb-settings-panel .susu-live.susu-config-card:has([data-length=long]){position:static}
+#tcb-settings-panel .studio-shell .studio-page .studio-gallery .studio-tile[aria-pressed=true] .studio-caption::after{z-index:3}
+#tcb-settings-panel .studio-tile[hidden]{display:none!important}
+#tcb-settings-panel .susu-config-actions button,#tcb-settings-panel .image-tools{min-height:36px;font-size:13px;padding:7px 11px;border-radius:10px;font-weight:550}
+#tcb-settings-panel .susu-config-actions .studio-primary,#tcb-settings-panel .studio-actions.susu-config-actions button{background:var(--susu-accent);color:#fff;border:1px solid var(--susu-accent)}
+#tcb-settings-panel .studio-actions.susu-config-actions{border-radius:14px;box-shadow:0 -4px 14px #221d3f08;padding:10px;gap:8px;margin:0;bottom:4px}
+#tcb-settings-panel .studio-shell[data-studio="saved"] .studio-actions{position:static}
+#tcb-settings-panel .studio-actions button{height:38px}
+#tcb-settings-panel .susu-config-status:empty{display:none}
+#tcb-settings-panel .susu-layout-page>.susu-config-status,#tcb-settings-panel .susu-role-page>.susu-config-status{position:sticky;bottom:5px;top:106px;z-index:4;background:var(--susu-soft);padding:8px 12px;border-radius:9px}
+#tcb-settings-panel .susu-config-status{grid-column:1/-1;font-size:12px;color:var(--susu-accent);margin:0}
+#tcb-settings-panel .studio-palette{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}
+#tcb-settings-panel .studio-palette button{display:flex;align-items:center;gap:8px;padding:5px 8px;background:var(--susu-surface);font-size:12px}
+#tcb-settings-panel .studio-palette button[aria-pressed=true]{background:#eee9ff;color:#49379b;outline:2px solid var(--susu-accent);outline-offset:-2px}
+#tcb-settings-panel .studio-palette [data-palette] i{border-radius:5px;width:28px;height:22px;flex-shrink:0}
+#tcb-settings-panel .susu-actor-list.susu-config{gap:6px}
+#tcb-settings-panel .susu-actor-list details.susu-config-card{padding:7px 11px}
+#tcb-settings-panel .susu-actor-list details.susu-config-card[open]{padding:11px 13px 14px}
+#tcb-settings-panel .portrait-summary{display:flex;align-items:center;gap:10px;font-size:14px;list-style:none}
+#tcb-settings-panel .portrait-summary::after{content:'＋';margin-left:auto;color:var(--susu-muted);font-size:17px}
+#tcb-settings-panel details[open]>.portrait-summary::after{content:'−'}
+#tcb-settings-panel .portrait-thumb{width:34px;height:34px;flex:none;border-radius:11px;background:var(--susu-soft);display:grid;place-items:center;overflow:hidden;color:var(--susu-accent)}
+#tcb-settings-panel .portrait-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px}
+#tcb-settings-panel .portrait-grid button{display:block;padding:0;width:100%;aspect-ratio:1/1;min-width:0;border-radius:23%;background:none;border:0;overflow:hidden}
+#tcb-settings-panel .portrait-grid button[aria-pressed=true]{outline:2px solid var(--susu-accent);outline-offset:2px}
+#tcb-settings-panel :is(.portrait-thumb,.portrait-grid) img{display:block;width:100%;height:100%;object-fit:cover}
+#tcb-settings-panel .rules-group{margin-top:14px}
+#tcb-settings-panel .susu-scope-text,#tcb-settings-panel .susu-module-scope{display:none}
+#tcb-settings-panel .image-tools{background:var(--susu-surface);border:1px solid var(--susu-line);color:var(--susu-text)}
+#tcb-settings-panel .susu-actor-list .susu-config-actions{flex-wrap:wrap}
 @media(max-width:460px){
-  #susujji-beauty-v5{width:100vw;max-width:100vw;height:96dvh;max-height:96dvh;margin:auto 0 0;border-radius:21px 21px 0 0}
-  #susujji-beauty-v5 :is(.susu-role-page,.susu-layout-page,.susu-modules-page,.susu-beauty-page){padding:12px 12px max(14px,env(safe-area-inset-bottom))}
-  #susujji-beauty-v5 .studio-filters button{padding:6px 11px}
+  #tcb-settings-panel{width:100vw;max-width:100vw;height:96dvh;max-height:96dvh;margin:auto 0 0;border-radius:21px 21px 0 0}
+  #tcb-settings-panel :is(.susu-role-page,.susu-layout-page,.susu-modules-page,.susu-beauty-page){padding:12px 12px max(14px,env(safe-area-inset-bottom))}
+  #tcb-settings-panel .studio-filters button{padding:6px 11px}
 
-  #susujji-beauty-v5 .susu-config-grid{gap:10px}
-  #susujji-beauty-v5 .susu-color-layout{grid-template-columns:1fr}
-  #susujji-beauty-v5 .susu-preview{display:none}
-  #susujji-beauty-v5 .studio-actions.susu-config-actions{bottom:env(safe-area-inset-bottom,0px)}
+  #tcb-settings-panel .susu-config-grid{gap:10px}
+  #tcb-settings-panel .susu-color-layout{grid-template-columns:1fr}
+  #tcb-settings-panel .susu-preview{display:none}
+  #tcb-settings-panel .studio-actions.susu-config-actions{bottom:env(safe-area-inset-bottom,0px)}
 }
 @container (max-width: 341px){
-  #susujji-beauty-v5 .studio-gallery{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-  #susujji-beauty-v5 .studio-canvas .studio-sample{transform:scale(.76)}
-  #susujji-beauty-v5 .studio-filters button{padding:6px 7px}
+  #tcb-settings-panel .studio-gallery{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  #tcb-settings-panel .studio-canvas .studio-sample{transform:scale(.76)}
+  #tcb-settings-panel .studio-filters button{padding:6px 7px}
 }
 @container (max-width: 273px){
-  #susujji-beauty-v5 .studio-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #tcb-settings-panel .studio-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(min-width:590px){
-  #susujji-beauty-v5 .portrait-grid{grid-template-columns:repeat(12,minmax(0,1fr))}
+  #tcb-settings-panel .portrait-grid{grid-template-columns:repeat(12,minmax(0,1fr))}
 }
-#susujji-beauty-v5 .pf-pane{margin:0;gap:8px;min-width:0;container-type:inline-size}
-#susujji-beauty-v5 .pf-header{background:linear-gradient(120deg,#e6eafc,#f5f0fc 62%,#fef8ee);padding:10px 14px;border-radius:15px;z-index:3}
-#susujji-beauty-v5 .pf-top{display:grid;grid-template-columns:80px minmax(0,1fr);align-items:center;gap:12px}
-#susujji-beauty-v5 .pf-details{display:grid;gap:5px;min-width:0}
-#susujji-beauty-v5 .pf-hero{height:56px;width:56px;margin:11px auto;font-size:22px}
-#susujji-beauty-v5 .pf-top select{background:#ffffffbc;border-color:#ffffffdd;height:34px;font-size:13px}
-#susujji-beauty-v5 .pf-meta{display:flex;align-items:center;justify-content:space-between;gap:4px}
-#susujji-beauty-v5 .pf-label{font-size:13px;color:#3a335a}
-#susujji-beauty-v5 .pf-header .susu-config-status{margin:4px 0 0;text-align:center}
-#susujji-beauty-v5 .pf-filters{margin:0;gap:3px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:4px}
-#susujji-beauty-v5 .pf-filters button{padding:7px 9px;flex:1 0 auto;white-space:nowrap}
-#susujji-beauty-v5 .pf-gallery .studio-canvas{height:78px}
-#susujji-beauty-v5 .pf-gallery .portrait-thumb{width:49px;height:49px;font-size:19px}
-#susujji-beauty-v5 .pf-pane .portrait-thumb{background:#fcfaf6;color:#65588e}
-#susujji-beauty-v5 .pf-pane .portrait-thumb img{position:absolute;inset:0}
-#susujji-beauty-v5 .pf-pane .pf-hero:not([data-portrait-frame]){position:relative}
-#susujji-beauty-v5 .pf-footer{position:sticky;bottom:0;z-index:3;background:white;padding:8px;border:1px solid var(--susu-line);border-radius:12px;box-shadow:0 -3px 8px #24134a0c;margin:0}
-#susujji-beauty-v5 .pf-footer button[hidden]{display:none}
-#susujji-beauty-v5 .pf-footer button[aria-pressed=true]{background:#ece7ff;color:#514397}
-#susujji-beauty-v5 .pf-footer .studio-primary{margin-left:auto}
-@media(min-height:620px){#susujji-beauty-v5 .pf-header{position:sticky;top:102px;box-shadow:0 3px 10px #28254612}}
-@container (max-width:370px){#susujji-beauty-v5 .pf-filters button{padding:7px 3px}}
-@container (max-width:300px){#susujji-beauty-v5 .pf-footer button{font-size:12px;padding:6px}#susujji-beauty-v5 .pf-top{grid-template-columns:70px minmax(0,1fr);gap:8px}}
-#susujji-beauty-v5 .susu-shell-title-row{display:flex;align-items:center;gap:10px;min-width:0}
-#susujji-beauty-v5 .susu-shell-title-row h2{flex:none}
-#susujji-beauty-v5 .pf-pane .pf-header{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:8px;width:100%;min-width:0;padding:10px 12px}
-#susujji-beauty-v5 .pf-header .pf-top{display:grid;grid-template-columns:72px minmax(0,1fr);min-width:0;gap:10px}
-#susujji-beauty-v5 .pf-header :is(.pf-label,select){display:block;min-width:0;width:100%;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
-#susujji-beauty-v5 .pf-header .pf-meta{min-width:0;padding-inline:4px}
-#susujji-beauty-v5 .pf-header .pf-controls{display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;white-space:nowrap;color:#494267;font-size:13px;padding-top:8px;border-top:1px solid #51489222}
-@container (min-width:570px){#susujji-beauty-v5 .pf-pane .pf-header .pf-controls{grid-template-columns:repeat(3,auto minmax(0,1fr))}}
-#susujji-beauty-v5 .pf-controls select{height:34px;font-size:13px;background:#ffffffc9}
-#susujji-beauty-v5 .pf-header .susu-config-status:empty{display:none}
-#susujji-beauty-v5 .susu-modules-page textarea{width:100%;resize:vertical;background:#f9f8fd;border:1px solid var(--susu-line);border-radius:10px;padding:11px;color:var(--susu-text);font-size:14px;line-height:1.6;min-height:140px;max-height:42vh}
-#susujji-beauty-v5 .susu-modules-page .rule-toggle{display:flex;align-items:center;gap:9px;margin:9px 0;font-size:14px}
-#susujji-beauty-v5 .susu-config .rule-toggle input[type=number]{width:72px}
-#susujji-beauty-v5 .susu-config .rule-toggle input[type=checkbox]{width:18px;min-height:18px;height:18px;margin:0}
-#susujji-beauty-v5 .sticker-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:7px;margin-top:9px}
-#susujji-beauty-v5 .sticker-picker button{background:var(--susu-bg);color:var(--susu-text);padding:5px;min-width:0;border-radius:10px;font-size:12px;display:grid;gap:4px}
-#susujji-beauty-v5 .sticker-picker img{width:100%;height:62px;object-fit:contain}
-#susujji-beauty-v5 .sticker-picker span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-#susujji-beauty-v5 .susu-modules-page .susu-config-actions{flex-wrap:wrap;gap:7px;margin:10px 0}
-#susujji-beauty-v5 .susu-modules-page .studio-tabs{display:grid;grid-template-columns:1fr 1fr}
-#susujji-beauty-v5 .susu-modules-page [hidden]{display:none!important}
+#tcb-settings-panel .pf-pane{margin:0;gap:8px;min-width:0;container-type:inline-size}
+#tcb-settings-panel .pf-header{background:linear-gradient(120deg,#e6eafc,#f5f0fc 62%,#fef8ee);padding:10px 14px;border-radius:15px;z-index:3}
+#tcb-settings-panel .pf-top{display:grid;grid-template-columns:80px minmax(0,1fr);align-items:center;gap:12px}
+#tcb-settings-panel .pf-details{display:grid;gap:5px;min-width:0}
+#tcb-settings-panel .pf-hero{height:56px;width:56px;margin:11px auto;font-size:22px}
+#tcb-settings-panel .pf-top select{background:#ffffffbc;border-color:#ffffffdd;height:34px;font-size:13px}
+#tcb-settings-panel .pf-meta{display:flex;align-items:center;justify-content:space-between;gap:4px}
+#tcb-settings-panel .pf-label{font-size:13px;color:#3a335a}
+#tcb-settings-panel .pf-header .susu-config-status{margin:4px 0 0;text-align:center}
+#tcb-settings-panel .pf-filters{margin:0;gap:3px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:4px}
+#tcb-settings-panel .pf-filters button{padding:7px 9px;flex:1 0 auto;white-space:nowrap}
+#tcb-settings-panel .pf-gallery .studio-canvas{height:78px}
+#tcb-settings-panel .pf-gallery .portrait-thumb{width:49px;height:49px;font-size:19px}
+#tcb-settings-panel .pf-pane .portrait-thumb{background:#fcfaf6;color:#65588e}
+#tcb-settings-panel .pf-pane .portrait-thumb img{position:absolute;inset:0}
+#tcb-settings-panel .pf-pane .pf-hero:not([data-portrait-frame]){position:relative}
+#tcb-settings-panel .pf-footer{position:sticky;bottom:0;z-index:3;background:white;padding:8px;border:1px solid var(--susu-line);border-radius:12px;box-shadow:0 -3px 8px #24134a0c;margin:0}
+#tcb-settings-panel .pf-footer button[hidden]{display:none}
+#tcb-settings-panel .pf-footer button[aria-pressed=true]{background:#ece7ff;color:#514397}
+#tcb-settings-panel .pf-footer .studio-primary{margin-left:auto}
+@media(min-height:620px){#tcb-settings-panel .pf-header{position:sticky;top:102px;box-shadow:0 3px 10px #28254612}}
+@container (max-width:370px){#tcb-settings-panel .pf-filters button{padding:7px 3px}}
+@container (max-width:300px){#tcb-settings-panel .pf-footer button{font-size:12px;padding:6px}#tcb-settings-panel .pf-top{grid-template-columns:70px minmax(0,1fr);gap:8px}}
+#tcb-settings-panel .susu-shell-title-row{display:flex;align-items:center;gap:10px;min-width:0}
+#tcb-settings-panel .susu-shell-title-row h2{flex:none}
+#tcb-settings-panel .pf-pane .pf-header{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:8px;width:100%;min-width:0;padding:10px 12px}
+#tcb-settings-panel .pf-header .pf-top{display:grid;grid-template-columns:72px minmax(0,1fr);min-width:0;gap:10px}
+#tcb-settings-panel .pf-header :is(.pf-label,select){display:block;min-width:0;width:100%;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+#tcb-settings-panel .pf-header .pf-meta{min-width:0;padding-inline:4px}
+#tcb-settings-panel .pf-header .pf-controls{display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;white-space:nowrap;color:#494267;font-size:13px;padding-top:8px;border-top:1px solid #51489222}
+@container (min-width:570px){#tcb-settings-panel .pf-pane .pf-header .pf-controls{grid-template-columns:repeat(3,auto minmax(0,1fr))}}
+#tcb-settings-panel .pf-controls select{height:34px;font-size:13px;background:#ffffffc9}
+#tcb-settings-panel .pf-header .susu-config-status:empty{display:none}
+#tcb-settings-panel .susu-modules-page textarea{width:100%;resize:vertical;background:#f9f8fd;border:1px solid var(--susu-line);border-radius:10px;padding:11px;color:var(--susu-text);font-size:14px;line-height:1.6;min-height:140px;max-height:42vh}
+#tcb-settings-panel .susu-modules-page .rule-toggle{display:flex;align-items:center;gap:9px;margin:9px 0;font-size:14px}
+#tcb-settings-panel .susu-config .rule-toggle input[type=number]{width:72px}
+#tcb-settings-panel .susu-config .rule-toggle input[type=checkbox]{width:18px;min-height:18px;height:18px;margin:0}
+#tcb-settings-panel .sticker-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:7px;margin-top:9px}
+#tcb-settings-panel .sticker-picker button{background:var(--susu-bg);color:var(--susu-text);padding:5px;min-width:0;border-radius:10px;font-size:12px;display:grid;gap:4px}
+#tcb-settings-panel .sticker-picker img{width:100%;height:62px;object-fit:contain}
+#tcb-settings-panel .sticker-picker span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#tcb-settings-panel .susu-modules-page .susu-config-actions{flex-wrap:wrap;gap:7px;margin:10px 0}
+#tcb-settings-panel .susu-modules-page .studio-tabs{display:grid;grid-template-columns:1fr 1fr}
+#tcb-settings-panel .susu-modules-page [hidden]{display:none!important}
 `;
 
-  const STANDBY_CSS = "#susujji-beauty-v5{\n  --susu-bg:#f6f7f7;--susu-surface:#fff;--susu-text:#18212b;--susu-muted:#7c8692;\n  --susu-line:#e0e5ea;--susu-accent:#293e55;--susu-on-accent:#fff;--susu-soft:#e9eef3;\n  width:min(560px,94vw);max-height:90dvh;padding:0;border:1px solid var(--susu-line);\n  border-radius:20px;background:var(--susu-bg);color:var(--susu-text);color-scheme:light;\n  font-family:Inter,\"Microsoft YaHei\",system-ui,sans-serif;box-shadow:0 22px 80px #0003;\n}\n#susujji-beauty-v5 [hidden]{display:none!important}\n#susujji-beauty-v5::backdrop{background:#0c17264d;backdrop-filter:blur(3px)}\n#susujji-beauty-v5 h2,#susujji-beauty-v5 h3{color:var(--susu-text)}\n#susujji-beauty-v5 h3{font-size:14px;font-weight:600;margin:22px 0 10px}\n#susujji-beauty-v5 .susu-shell-head{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;margin:0;padding:22px 22px 24px;background:var(--susu-bg);backdrop-filter:blur(18px)}\n#susujji-beauty-v5 .susu-home-page,#susujji-beauty-v5 .susu-beauty-page,#susujji-beauty-v5 .susu-modules-page{padding:0 22px 22px}\n#susujji-beauty-v5 .susu-shell-head>div{flex:1}\n#susujji-beauty-v5 .susu-shell-head h2{font-size:23px;font-weight:650;letter-spacing:.03em;line-height:1.4}\n#susujji-beauty-v5 .susu-shell-head small{font-size:9px;letter-spacing:.20em;color:var(--susu-muted)}\n#susujji-beauty-v5 .susu-shell-head>button{padding:0;width:32px;height:32px;border:0;background:transparent;color:var(--susu-muted);font-size:25px;line-height:1}\n#susujji-beauty-v5 .susu-home-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}\n#susujji-beauty-v5 .susu-home-nav>button{position:relative;display:flex;align-items:center;justify-content:center;min-height:64px;padding:17px;border:1px solid var(--susu-line);border-radius:14px;background:var(--susu-surface);color:var(--susu-text);text-align:center}\n#susujji-beauty-v5 .susu-home-nav strong{display:block;margin:0;font-size:14px;font-weight:600}\n#susujji-beauty-v5 .susu-home-nav small{font-size:11px;color:var(--susu-muted)}\n#susujji-beauty-v5 .susu-home-nav>button:hover{border-color:var(--susu-accent);background:var(--susu-soft)}\n#susujji-beauty-v5 button[aria-pressed=true]{border-color:var(--susu-accent);outline:1px solid var(--susu-accent);outline-offset:1px}\n#susujji-beauty-v5 button:focus-visible,#susujji-beauty-v5 input:focus-visible,#susujji-beauty-v5 textarea:focus-visible{outline:2px solid var(--susu-accent);outline-offset:3px}\n#susujji-beauty-v5 .susu-module-scope{margin-bottom:14px;color:var(--susu-muted);font-size:12px;overflow-wrap:anywhere}\n#susujji-beauty-v5 .susu-injection-master{display:flex;align-items:center;justify-content:space-between;padding:15px;border:1px solid var(--susu-line);border-radius:11px;background:var(--susu-surface);color:var(--susu-text);font-size:14px;font-weight:600}\n#susujji-beauty-v5 .susu-module-hint{margin:9px 0 16px;color:var(--susu-muted);font-size:11px;line-height:1.7}\n#susujji-beauty-v5 .susu-module-selection{display:flex;justify-content:flex-end;gap:8px}\n#susujji-beauty-v5 .susu-module-selection button{padding:4px 10px}\n#susujji-beauty-v5 .susu-modules-page button{border:1px solid var(--susu-line);border-radius:8px;background:var(--susu-surface);color:var(--susu-text);font-size:12px}\n#susujji-beauty-v5 .susu-module-items{display:grid;grid-template-columns:1fr 1fr;gap:8px}\n#susujji-beauty-v5 .susu-prompt-heading{display:flex;align-items:center;justify-content:space-between}\n#susujji-beauty-v5 .susu-prompt-heading>span{color:var(--susu-muted);font-size:11px}\n#susujji-beauty-v5 .susu-prompt-output textarea{box-sizing:border-box;width:100%;height:260px;resize:vertical;padding:12px;border:1px solid var(--susu-line);border-radius:10px;background:var(--susu-surface);color:var(--susu-text);font:16px/1.8 \"Microsoft YaHei\",monospace;white-space:pre-wrap;overflow-wrap:anywhere}\n#susujji-beauty-v5 .susu-prompt-actions{display:flex;gap:8px}\n#susujji-beauty-v5 .susu-prompt-actions button{flex:1;min-height:37px}\n#susujji-beauty-v5 .susu-prompt-actions button:disabled{opacity:.4;cursor:default}\n#susujji-beauty-v5 .susu-injection-status{margin:12px 0 0;color:var(--susu-muted);font-size:11px}\n#susujji-beauty-v5 .susu-common-editor{margin:12px 0 18px;padding:12px;border:1px solid var(--susu-line);border-radius:10px;background:var(--susu-surface)}\n#susujji-beauty-v5 .susu-common-editor>summary{color:var(--susu-text);font-size:14px}\n#susujji-beauty-v5 .susu-common-editor textarea{box-sizing:border-box;display:block;width:100%;height:280px;margin:10px 0;padding:10px;border:1px solid var(--susu-line);border-radius:7px;background:var(--susu-bg);color:var(--susu-text);font:16px/1.8 \"Microsoft YaHei\",monospace;resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere}\n#susujji-beauty-v5 .susu-beauty-page>h2{font-size:16px;margin-top:6px}\n#susujji-beauty-v5 .susu-beauty-page button:not([data-color]){border-color:var(--susu-line);background:var(--susu-surface);color:var(--susu-text)}\n#susujji-beauty-v5 .susu-beauty-page .susu-done{background:var(--susu-accent)!important;color:var(--susu-on-accent)!important;border-color:var(--susu-accent)!important}\n#susujji-beauty-v5 .susu-beauty-page .susu-preview{border-color:var(--susu-line);background:var(--susu-soft)}\n#susujji-beauty-v5 .susu-beauty-page details>summary{color:var(--susu-muted)}\n#susujji-beauty-v5 .susu-beauty-page input[type=text]{background:var(--susu-surface);border-color:var(--susu-line);color:var(--susu-text)}\n#susujji-beauty-v5 .susu-beauty-page p{color:var(--susu-muted)}\n#susujji-beauty-v5 .susu-beauty-page .susu-mini{background:var(--susu-soft)}\n#susujji-beauty-v5 .susu-module-card{position:relative;min-width:0;margin:0;border:1px solid var(--susu-line);border-radius:9px;background:var(--susu-surface)}\n#susujji-beauty-v5 .susu-module-card>summary{display:block;min-height:44px;padding:12px 49px 12px 11px;list-style:none;font-size:14px;color:var(--susu-text);cursor:pointer;overflow-wrap:anywhere}\n#susujji-beauty-v5 .susu-module-card>summary::-webkit-details-marker{display:none}\n#susujji-beauty-v5 .susu-module-card[open]{grid-column:1/-1}\n#susujji-beauty-v5 .susu-module-card[open]>summary{border-bottom:1px solid var(--susu-line)}\n#susujji-beauty-v5 .susu-module-editor-body{padding:0 10px 12px}\n#susujji-beauty-v5 .susu-fragment-editor{padding:9px;border:1px solid var(--susu-line);border-radius:7px;background:var(--susu-bg)}\n#susujji-beauty-v5 .susu-fragment-editor>summary{font-size:14px;color:var(--susu-text)}\n#susujji-beauty-v5 .susu-fragment-editor textarea{box-sizing:border-box;display:block;width:100%;min-height:230px;resize:vertical;margin:10px 0;padding:10px;border:1px solid var(--susu-line);border-radius:6px;background:var(--susu-surface);color:var(--susu-text);font:16px/1.8 \"Microsoft YaHei\",monospace;white-space:pre-wrap;overflow-wrap:anywhere}\n@media(max-width:600px){\n  #susujji-beauty-v5 .susu-prompt-output textarea,\n  #susujji-beauty-v5 .susu-common-editor textarea,\n  #susujji-beauty-v5 .susu-fragment-editor textarea{font-size:14px}\n}\n@media(max-width:380px){\n  #susujji-beauty-v5 .susu-shell-head{padding:17px 17px 18px}\n  #susujji-beauty-v5 .susu-home-page,#susujji-beauty-v5 .susu-beauty-page,#susujji-beauty-v5 .susu-modules-page{padding:0 17px 17px}\n  #susujji-beauty-v5 .susu-home-nav{gap:9px}\n  #susujji-beauty-v5 .susu-home-nav>button{min-height:60px;padding:16px 12px}\n  #susujji-beauty-v5 .susu-home-nav small{font-size:10px}\n}\n";
+  const STANDBY_CSS = "#tcb-settings-panel{\n  --susu-bg:#f6f7f7;--susu-surface:#fff;--susu-text:#18212b;--susu-muted:#7c8692;\n  --susu-line:#e0e5ea;--susu-accent:#293e55;--susu-on-accent:#fff;--susu-soft:#e9eef3;\n  width:min(560px,94vw);max-height:90dvh;padding:0;border:1px solid var(--susu-line);\n  border-radius:20px;background:var(--susu-bg);color:var(--susu-text);color-scheme:light;\n  font-family:Inter,\"Microsoft YaHei\",system-ui,sans-serif;box-shadow:0 22px 80px #0003;\n}\n#tcb-settings-panel [hidden]{display:none!important}\n#tcb-settings-panel::backdrop{background:#0c17264d;backdrop-filter:blur(3px)}\n#tcb-settings-panel h2,#tcb-settings-panel h3{color:var(--susu-text)}\n#tcb-settings-panel h3{font-size:14px;font-weight:600;margin:22px 0 10px}\n#tcb-settings-panel .susu-shell-head{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;margin:0;padding:22px 22px 24px;background:var(--susu-bg);backdrop-filter:blur(18px)}\n#tcb-settings-panel .susu-home-page,#tcb-settings-panel .susu-beauty-page,#tcb-settings-panel .susu-modules-page{padding:0 22px 22px}\n#tcb-settings-panel .susu-shell-head>div{flex:1}\n#tcb-settings-panel .susu-shell-head h2{font-size:23px;font-weight:650;letter-spacing:.03em;line-height:1.4}\n#tcb-settings-panel .susu-shell-head small{font-size:9px;letter-spacing:.20em;color:var(--susu-muted)}\n#tcb-settings-panel .susu-shell-head>button{padding:0;width:32px;height:32px;border:0;background:transparent;color:var(--susu-muted);font-size:25px;line-height:1}\n#tcb-settings-panel .susu-home-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}\n#tcb-settings-panel .susu-home-nav>button{position:relative;display:flex;align-items:center;justify-content:center;min-height:64px;padding:17px;border:1px solid var(--susu-line);border-radius:14px;background:var(--susu-surface);color:var(--susu-text);text-align:center}\n#tcb-settings-panel .susu-home-nav strong{display:block;margin:0;font-size:14px;font-weight:600}\n#tcb-settings-panel .susu-home-nav small{font-size:11px;color:var(--susu-muted)}\n#tcb-settings-panel .susu-home-nav>button:hover{border-color:var(--susu-accent);background:var(--susu-soft)}\n#tcb-settings-panel button[aria-pressed=true]{border-color:var(--susu-accent);outline:1px solid var(--susu-accent);outline-offset:1px}\n#tcb-settings-panel button:focus-visible,#tcb-settings-panel input:focus-visible,#tcb-settings-panel textarea:focus-visible{outline:2px solid var(--susu-accent);outline-offset:3px}\n#tcb-settings-panel .susu-module-scope{margin-bottom:14px;color:var(--susu-muted);font-size:12px;overflow-wrap:anywhere}\n#tcb-settings-panel .susu-injection-master{display:flex;align-items:center;justify-content:space-between;padding:15px;border:1px solid var(--susu-line);border-radius:11px;background:var(--susu-surface);color:var(--susu-text);font-size:14px;font-weight:600}\n#tcb-settings-panel .susu-module-hint{margin:9px 0 16px;color:var(--susu-muted);font-size:11px;line-height:1.7}\n#tcb-settings-panel .susu-module-selection{display:flex;justify-content:flex-end;gap:8px}\n#tcb-settings-panel .susu-module-selection button{padding:4px 10px}\n#tcb-settings-panel .susu-modules-page button{border:1px solid var(--susu-line);border-radius:8px;background:var(--susu-surface);color:var(--susu-text);font-size:12px}\n#tcb-settings-panel .susu-module-items{display:grid;grid-template-columns:1fr 1fr;gap:8px}\n#tcb-settings-panel .susu-prompt-heading{display:flex;align-items:center;justify-content:space-between}\n#tcb-settings-panel .susu-prompt-heading>span{color:var(--susu-muted);font-size:11px}\n#tcb-settings-panel .susu-prompt-output textarea{box-sizing:border-box;width:100%;height:260px;resize:vertical;padding:12px;border:1px solid var(--susu-line);border-radius:10px;background:var(--susu-surface);color:var(--susu-text);font:16px/1.8 \"Microsoft YaHei\",monospace;white-space:pre-wrap;overflow-wrap:anywhere}\n#tcb-settings-panel .susu-prompt-actions{display:flex;gap:8px}\n#tcb-settings-panel .susu-prompt-actions button{flex:1;min-height:37px}\n#tcb-settings-panel .susu-prompt-actions button:disabled{opacity:.4;cursor:default}\n#tcb-settings-panel .susu-injection-status{margin:12px 0 0;color:var(--susu-muted);font-size:11px}\n#tcb-settings-panel .susu-common-editor{margin:12px 0 18px;padding:12px;border:1px solid var(--susu-line);border-radius:10px;background:var(--susu-surface)}\n#tcb-settings-panel .susu-common-editor>summary{color:var(--susu-text);font-size:14px}\n#tcb-settings-panel .susu-common-editor textarea{box-sizing:border-box;display:block;width:100%;height:280px;margin:10px 0;padding:10px;border:1px solid var(--susu-line);border-radius:7px;background:var(--susu-bg);color:var(--susu-text);font:16px/1.8 \"Microsoft YaHei\",monospace;resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere}\n#tcb-settings-panel .susu-beauty-page>h2{font-size:16px;margin-top:6px}\n#tcb-settings-panel .susu-beauty-page button:not([data-color]){border-color:var(--susu-line);background:var(--susu-surface);color:var(--susu-text)}\n#tcb-settings-panel .susu-beauty-page .susu-done{background:var(--susu-accent)!important;color:var(--susu-on-accent)!important;border-color:var(--susu-accent)!important}\n#tcb-settings-panel .susu-beauty-page .susu-preview{border-color:var(--susu-line);background:var(--susu-soft)}\n#tcb-settings-panel .susu-beauty-page details>summary{color:var(--susu-muted)}\n#tcb-settings-panel .susu-beauty-page input[type=text]{background:var(--susu-surface);border-color:var(--susu-line);color:var(--susu-text)}\n#tcb-settings-panel .susu-beauty-page p{color:var(--susu-muted)}\n#tcb-settings-panel .susu-beauty-page .susu-mini{background:var(--susu-soft)}\n#tcb-settings-panel .susu-module-card{position:relative;min-width:0;margin:0;border:1px solid var(--susu-line);border-radius:9px;background:var(--susu-surface)}\n#tcb-settings-panel .susu-module-card>summary{display:block;min-height:44px;padding:12px 49px 12px 11px;list-style:none;font-size:14px;color:var(--susu-text);cursor:pointer;overflow-wrap:anywhere}\n#tcb-settings-panel .susu-module-card>summary::-webkit-details-marker{display:none}\n#tcb-settings-panel .susu-module-card[open]{grid-column:1/-1}\n#tcb-settings-panel .susu-module-card[open]>summary{border-bottom:1px solid var(--susu-line)}\n#tcb-settings-panel .susu-module-editor-body{padding:0 10px 12px}\n#tcb-settings-panel .susu-fragment-editor{padding:9px;border:1px solid var(--susu-line);border-radius:7px;background:var(--susu-bg)}\n#tcb-settings-panel .susu-fragment-editor>summary{font-size:14px;color:var(--susu-text)}\n#tcb-settings-panel .susu-fragment-editor textarea{box-sizing:border-box;display:block;width:100%;min-height:230px;resize:vertical;margin:10px 0;padding:10px;border:1px solid var(--susu-line);border-radius:6px;background:var(--susu-surface);color:var(--susu-text);font:16px/1.8 \"Microsoft YaHei\",monospace;white-space:pre-wrap;overflow-wrap:anywhere}\n@media(max-width:600px){\n  #tcb-settings-panel .susu-prompt-output textarea,\n  #tcb-settings-panel .susu-common-editor textarea,\n  #tcb-settings-panel .susu-fragment-editor textarea{font-size:14px}\n}\n@media(max-width:380px){\n  #tcb-settings-panel .susu-shell-head{padding:17px 17px 18px}\n  #tcb-settings-panel .susu-home-page,#tcb-settings-panel .susu-beauty-page,#tcb-settings-panel .susu-modules-page{padding:0 17px 17px}\n  #tcb-settings-panel .susu-home-nav{gap:9px}\n  #tcb-settings-panel .susu-home-nav>button{min-height:60px;padding:16px 12px}\n  #tcb-settings-panel .susu-home-nav small{font-size:10px}\n}\n";
   const everydayChat=`<everyday_chat_format>
 像在手机上聊天一样，接住用户刚发的内容，沿用当前角色的身份、关系和说话习惯。只输出此刻真正发出的消息。不要替用户说话、做决定或虚构用户的回复。
 
@@ -4883,7 +4938,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     }
   }
   const standby=(()=>{
-    const id='susujji.merged.chat.v1';
+    const id='tavern-chat-bubbles.chat.v1';
     let release,last='',status='',panelSync,refreshPicker,stickerTimer;
     let stickerStatus={key:'',text:''};
     function showSync(scope,book,result,error){
@@ -4995,7 +5050,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       async function publishRules(){
         const result=await applyWorldbook(scope,chatProfile(scope).rules.partyPrompt || partyDefault);
         showSync(scope,result.book,result);
-        note.textContent='已更新「'+result.book+'」的输出规则和表情包名录。';
+        note.textContent='已更新「'+result.book+'」的输出规则和表情包名录。'+(result.previous?'原书「'+result.previous+'」未修改。如仍绑定，请停用其中的旧规则以免重复。':'');
       }
       const push=button('写入世界书',async()=>{savePrompt();await publishRules();},true);
       const stop=button('停用世界书规则',async()=>{
@@ -5006,7 +5061,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const world=actions(),editor=actions(),tools=actions();
       world.append(push,stop);
       editor.append(button('恢复默认',()=>{prompt.value=partyDefault;note.textContent='默认内容已填入，保存后生效。';}),button('复制',async()=>{await host.navigator.clipboard.writeText(prompt.value);note.textContent='已复制。';}),button('保存提示词',savePrompt,true));
-      if(host.__SUSU_IMAGE_GENERATION__?.showSettings)tools.append(button('图片生成设置',()=>{close();host.__SUSU_IMAGE_GENERATION__.showSettings(()=>phoneUi.show());}));
+      tools.append(button('图片生成设置',()=>{close();imageGeneration.showSettings(()=>phoneUi.show());}));
       const planKey='susu_chat_prompt_plans_v1';
       const plans=el('details','susu-prompt-plans'),planTitle=el('summary','','提示词方案');
       const planSelect=el('select'),planName=el('input'),planActions=actions(),planInfo=el('p','susu-config-status');
@@ -5152,7 +5207,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         const known=book && stickerStatus.key===stickerScopeKey(scope,book);
         syncHint.dataset.error=String(!!known && !!stickerStatus.error);
         syncHint.textContent=known?stickerStatus.text:book?'保存后自动同步名称到「'+book+'」。':
-          '首次写入会保存「输出格式」中当前的提示词和表情包名录，成功后关闭临时注入。只用临时注入时，保存链接库即可。';
+          '将输出规则和名录写入当前角色已绑定的世界书，群聊使用本聊天绑定的书。写入成功后关闭临时注入。';
       };
       mountNavigation({panel,pages:{beauty,modules,roles,layout},title:header.querySelector('[data-susu-title]'),back:header.querySelector('[data-susu-back]')},close,phoneUi,refresh);
       refresh();
@@ -5330,29 +5385,29 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       syncEntries();return copy(config);
     }
     const uiCss=`
-    #susujji-image-settings-v38{box-sizing:border-box;width:min(550px,94vw);max-height:90dvh;padding:0;border:1px solid #dce2e7;border-radius:20px;background:#f6f8fa;color:#202a33;font:14px/1.55 system-ui,sans-serif;box-shadow:0 20px 70px #0004;color-scheme:light}
-    #susujji-image-settings-v38::backdrop{background:#18202a66}#susujji-image-settings-v38 *{box-sizing:border-box}#susujji-image-settings-v38 [hidden]{display:none!important}
-    #susujji-image-settings-v38 header{display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:2;background:#f6f8fa;padding:17px 20px;border-bottom:1px solid #e0e5e9}#susujji-image-settings-v38 h2{flex:1;margin:0;font-size:20px}#susujji-image-settings-v38 h3{font-size:14px;margin:0 0 12px}#susujji-image-settings-v38 .susu-img-icon{border:0;background:transparent;font-size:23px;color:#647580;padding:2px 8px}
-    #susujji-image-settings-v38 main{padding:18px 20px}#susujji-image-settings-v38 section{padding:16px;margin:0 0 14px;background:white;border:1px solid #dfe5e9;border-radius:14px}#susujji-image-settings-v38 label{display:block;font-size:13px;color:#4b5c68;margin:12px 0}#susujji-image-settings-v38 input:not([type=checkbox]),#susujji-image-settings-v38 select,#susujji-image-settings-v38 textarea{display:block;width:100%;min-width:0;margin-top:5px;padding:10px;border:1px solid #d4dde4;border-radius:9px;background:#fafcfd;color:#24343f;font:inherit}#susujji-image-settings-v38 textarea{min-height:150px;resize:vertical;font-size:13px;line-height:1.6}
-    #susujji-image-settings-v38 button{font:inherit;cursor:pointer;border:1px solid #d7e0e6;border-radius:9px;background:#fff;color:#315a77;padding:9px 12px}#susujji-image-settings-v38 button:disabled{opacity:.5;cursor:wait}#susujji-image-settings-v38 .susu-img-primary{background:#315a77;border-color:#315a77;color:white}#susujji-image-settings-v38 .susu-img-row{display:flex;align-items:center;justify-content:space-between;gap:12px}#susujji-image-settings-v38 .susu-img-row label{margin:0}#susujji-image-settings-v38 .susu-img-inline{display:flex;gap:8px;align-items:end}#susujji-image-settings-v38 .susu-img-inline>label{flex:1;min-width:0}#susujji-image-settings-v38 small{display:block;color:#82909b;font-size:11px;margin-top:6px}#susujji-image-settings-v38 footer{padding:12px 20px 17px;background:#f6f8fa;border-top:1px solid #e0e5e9;display:flex;gap:10px;align-items:center}#susujji-image-settings-v38 footer [role=status]{flex:1;color:#6c7b87;font-size:12px}#susujji-image-settings-v38 .susu-img-scope{padding:11px 0;border-top:1px solid #edf0f2}#susujji-image-settings-v38 .susu-img-scope:first-of-type{border-top:0}#susujji-image-settings-v38 .susu-img-test-preview{display:block;max-width:100%;max-height:300px;border-radius:10px;margin-top:12px}#susujji-image-settings-v38 :focus-visible{outline:2px solid #749fce;outline-offset:2px}
-    #susujji-image-settings-v38 footer{position:sticky;bottom:0;z-index:2}#susujji-image-settings-v38 [data-preset-section]{scroll-margin-top:82px}#susujji-image-settings-v38 [data-preset-positive],#susujji-image-settings-v38 [data-preset-negative]{min-height:155px}
-    @media(max-width:480px){#susujji-image-settings-v38 main{padding:13px}#susujji-image-settings-v38 section{padding:13px}#susujji-image-settings-v38 header{padding:14px}#susujji-image-settings-v38 .susu-img-inline{flex-wrap:wrap}#susujji-image-settings-v38 .susu-img-inline>label{flex-basis:180px}}
+    #tcb-image-settings{box-sizing:border-box;width:min(550px,94vw);max-height:90dvh;padding:0;border:1px solid #dce2e7;border-radius:20px;background:#f6f8fa;color:#202a33;font:14px/1.55 system-ui,sans-serif;box-shadow:0 20px 70px #0004;color-scheme:light}
+    #tcb-image-settings::backdrop{background:#18202a66}#tcb-image-settings *{box-sizing:border-box}#tcb-image-settings [hidden]{display:none!important}
+    #tcb-image-settings header{display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:2;background:#f6f8fa;padding:17px 20px;border-bottom:1px solid #e0e5e9}#tcb-image-settings h2{flex:1;margin:0;font-size:20px}#tcb-image-settings h3{font-size:14px;margin:0 0 12px}#tcb-image-settings .susu-img-icon{border:0;background:transparent;font-size:23px;color:#647580;padding:2px 8px}
+    #tcb-image-settings main{padding:18px 20px}#tcb-image-settings section{padding:16px;margin:0 0 14px;background:white;border:1px solid #dfe5e9;border-radius:14px}#tcb-image-settings label{display:block;font-size:13px;color:#4b5c68;margin:12px 0}#tcb-image-settings input:not([type=checkbox]),#tcb-image-settings select,#tcb-image-settings textarea{display:block;width:100%;min-width:0;margin-top:5px;padding:10px;border:1px solid #d4dde4;border-radius:9px;background:#fafcfd;color:#24343f;font:inherit}#tcb-image-settings textarea{min-height:150px;resize:vertical;font-size:13px;line-height:1.6}
+    #tcb-image-settings button{font:inherit;cursor:pointer;border:1px solid #d7e0e6;border-radius:9px;background:#fff;color:#315a77;padding:9px 12px}#tcb-image-settings button:disabled{opacity:.5;cursor:wait}#tcb-image-settings .susu-img-primary{background:#315a77;border-color:#315a77;color:white}#tcb-image-settings .susu-img-row{display:flex;align-items:center;justify-content:space-between;gap:12px}#tcb-image-settings .susu-img-row label{margin:0}#tcb-image-settings .susu-img-inline{display:flex;gap:8px;align-items:end}#tcb-image-settings .susu-img-inline>label{flex:1;min-width:0}#tcb-image-settings small{display:block;color:#82909b;font-size:11px;margin-top:6px}#tcb-image-settings footer{padding:12px 20px 17px;background:#f6f8fa;border-top:1px solid #e0e5e9;display:flex;gap:10px;align-items:center}#tcb-image-settings footer [role=status]{flex:1;color:#6c7b87;font-size:12px}#tcb-image-settings .susu-img-scope{padding:11px 0;border-top:1px solid #edf0f2}#tcb-image-settings .susu-img-scope:first-of-type{border-top:0}#tcb-image-settings .susu-img-test-preview{display:block;max-width:100%;max-height:300px;border-radius:10px;margin-top:12px}#tcb-image-settings :focus-visible{outline:2px solid #749fce;outline-offset:2px}
+    #tcb-image-settings footer{position:sticky;bottom:0;z-index:2}#tcb-image-settings [data-preset-section]{scroll-margin-top:82px}#tcb-image-settings [data-preset-positive],#tcb-image-settings [data-preset-negative]{min-height:155px}
+    @media(max-width:480px){#tcb-image-settings main{padding:13px}#tcb-image-settings section{padding:13px}#tcb-image-settings header{padding:14px}#tcb-image-settings .susu-img-inline{flex-wrap:wrap}#tcb-image-settings .susu-img-inline>label{flex-basis:180px}}
     `;
     function closeSettings(){
       if(dialog){dialog.__cancel?.();try{dialog.close();}catch{}dialog.remove();dialog=null;}
       if(testUrl){host.URL.revokeObjectURL(testUrl);testUrl=null;}
     }
     function showSettings(backToOnline){
-      closeSettings();const doc=host.document,panel=doc.createElement('dialog');panel.id='susujji-image-settings-v38';
+      closeSettings();const doc=host.document,panel=doc.createElement('dialog');panel.id='tcb-image-settings';
       panel.innerHTML=`<style>${uiCss}</style><header><button type="button" class="susu-img-icon" data-image-back aria-label="返回">‹</button><h2>生图设置</h2><button type="button" class="susu-img-icon" data-image-close aria-label="关闭">×</button></header><main>
       <div data-image-page="connection"><section><div class="susu-img-row"><b>启用生图</b><input name="enabled" type="checkbox" role="switch" aria-label="启用生图"></div></section>
       <section><h3>API 连接</h3><label>URL / 密钥预设<select data-connection-preset><option value="">手动输入</option></select></label><div class="susu-img-inline"><label>预设名称<input data-connection-name maxlength="40" placeholder="例如：我的生图接口"></label><button type="button" data-save-connection>存为预设</button></div>
       <label>连接方式<select name="connection"><option value="official">OpenAI 官方</option><option value="custom">自定义端点</option></select></label><label data-endpoint-label>自定义端点<input name="endpoint" type="url" placeholder="https://example.com/v1"></label><div class="susu-img-inline"><label>API 密钥<input name="key" type="password" autocomplete="off"></label><button type="button" data-reveal-key aria-label="显示密钥">显示</button></div>
-      <div class="susu-img-inline"><label>生图模型<input name="model" list="susu-gpt-models-v38" placeholder="拉取模型或手动输入"><datalist id="susu-gpt-models-v38"></datalist></label><button type="button" data-fetch-models>拉取模型</button></div></section>
+      <div class="susu-img-inline"><label>生图模型<input name="model" list="tcb-gpt-models" placeholder="拉取模型或手动输入"><datalist id="tcb-gpt-models"></datalist></label><button type="button" data-fetch-models>拉取模型</button></div></section>
       <section><h3>生图范围</h3><div class="susu-img-scope"><div class="susu-img-row"><b>聊天图片分享</b><input name="chat" type="checkbox" role="switch" aria-label="聊天图片分享"></div><div class="susu-img-inline"><label>使用预设<select name="chatPreset"></select></label><button type="button" data-edit-scope="chat">编辑预设</button></div></div><div class="susu-img-scope"><div class="susu-img-row"><b>社媒图片 / 视频封面</b><input name="social" type="checkbox" role="switch" aria-label="社媒图片 / 视频封面"></div><div class="susu-img-inline"><label>使用预设<select name="socialPreset"></select></label><button type="button" data-edit-scope="social">编辑预设</button></div></div></section></div>
       <div data-image-page="generation"><section data-preset-section><h3>生图参数与提示词</h3><div class="susu-img-inline"><label>预设组<select data-preset-editor></select></label><button type="button" data-new-preset>新增</button></div><small data-preset-context></small><label>预设名称<input data-preset-name maxlength="40"></label><label>图片尺寸<select data-preset-size><option value="1024x1024">1024 × 1024（方形）</option><option value="1536x1024">1536 × 1024（横向）</option><option value="1024x1536">1024 × 1536（纵向）</option><option value="auto">自动</option></select></label><label>图片质量<select data-preset-quality><option value="">模型默认</option><option value="auto">auto</option><option>low</option><option>medium</option><option>high</option></select></label><label>正面提示词<textarea data-preset-positive spellcheck="false" placeholder="填写希望使用的画风、构图、光线等，可留空"></textarea></label><label>负面提示词<textarea data-preset-negative spellcheck="false" placeholder="填写希望避免的画面特征，可留空"></textarea></label><small>负面词会以“避免”附加到同一条生图提示词中。</small><button type="button" data-save-preset style="margin-top:12px">保存预设</button></section>
       <section><h3>测试生图</h3><label>测试场景<select data-test-scope><option value="chat">聊天图片</option><option value="social">社媒图片</option></select></label><label>画面描述<textarea data-test-description style="min-height:80px">窗边木桌上的一杯热茶，傍晚自然光，画面中没有人物。</textarea></label><button type="button" data-test-image>测试生图</button><small>使用当前填写的设置调用一次 API。</small><img class="susu-img-test-preview" alt="测试生成结果" hidden></section></div>
-      <section><div class="susu-img-inline"><label>最大并发数<select name="concurrency"><option>1</option><option>2</option><option>3</option><option>4</option></select></label><button type="button" data-clear-image>清理生图缓存</button></div><div class="susu-img-row"><label for="susu-image-fallback-v38">失败后显示原卡片</label><input id="susu-image-fallback-v38" name="fallback" type="checkbox" role="switch"></div></section></main><footer><span role="status" aria-live="polite"></span><button type="button" class="susu-img-primary" data-save-image>保存设置</button></footer>`;
+      <section><div class="susu-img-inline"><label>最大并发数<select name="concurrency"><option>1</option><option>2</option><option>3</option><option>4</option></select></label><button type="button" data-clear-image>清理生图缓存</button></div><div class="susu-img-row"><label for="tcb-image-fallback">失败后显示原卡片</label><input id="tcb-image-fallback" name="fallback" type="checkbox" role="switch"></div></section></main><footer><span role="status" aria-live="polite"></span><button type="button" class="susu-img-primary" data-save-image>保存设置</button></footer>`;
       let draft=copy(config),editor=draft.chatPreset;const fields=Object.fromEntries([...panel.querySelectorAll('[name]')].map(el=>[el.name,el]));
       const status=panel.querySelector('[role=status]'),find=s=>panel.querySelector(s),operations=new Set();
       const say=text=>{if(dialog===panel)status.textContent=text;};
@@ -5389,7 +5444,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       find('[data-fetch-models]').onclick=event=>withOperation(event.currentTarget,async signal=>{
         const prefs=read();say('正在拉取模型…');const response=await host.fetch(urls(prefs).models,{headers:prefs.key?{Authorization:'Bearer '+prefs.key}:{},credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal});
         if(!response.ok)throw Error('模型列表读取失败（HTTP '+response.status+'），也可以手动填写');const data=(await response.json()).data;if(!Array.isArray(data))throw Error('接口没有返回模型列表');
-        if(dialog!==panel)return;const models=[...new Set(data.map(item=>item.id).filter(id=>typeof id==='string'))].sort((a,b)=>Number(/gpt.*image/i.test(b))-Number(/gpt.*image/i.test(a))||a.localeCompare(b));const list=find('#susu-gpt-models-v38');list.replaceChildren();for(const id of models.slice(0,300))list.append(new host.Option(id,id));say('已拉取 '+models.length+' 个模型，可选择或手动填写');
+        if(dialog!==panel)return;const models=[...new Set(data.map(item=>item.id).filter(id=>typeof id==='string'))].sort((a,b)=>Number(/gpt.*image/i.test(b))-Number(/gpt.*image/i.test(a))||a.localeCompare(b));const list=find('#tcb-gpt-models');list.replaceChildren();for(const id of models.slice(0,300))list.append(new host.Option(id,id));say('已拉取 '+models.length+' 个模型，可选择或手动填写');
       });
       find('[data-test-image]').onclick=event=>withOperation(event.currentTarget,async signal=>{
         const prefs=read(),description=find('[data-test-description]').value.trim(),scope=find('[data-test-scope]').value;if(!description)throw Error('请填写测试画面描述');validate(prefs);say('正在测试生图…');
@@ -5405,11 +5460,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     }
     const onStorage=event=>{if(event.key===settingsKey||event.key===null){reset();config=load();mountAll(false);syncEntries();}};
     host.addEventListener('storage',onStorage);
-    return {mount,unmount,suspend,showSettings,destroy(){closeSettings();reset();entries.clear();host.removeEventListener('storage',onStorage);if(host.__SUSU_IMAGE_GENERATION__===this)delete host.__SUSU_IMAGE_GENERATION__;}};
+    return {mount,unmount,suspend,showSettings,destroy(){closeSettings();reset();entries.clear();host.removeEventListener('storage',onStorage);}};
   }
 
   const imageGeneration = createImageGeneration();
-  host.__SUSU_IMAGE_GENERATION__ = imageGeneration;
   const phoneUi = installPhoneCustomizer({ host, rootDocument, previewCard: side => renderCard(parseText(side === 'actor' ? '【手机】\n左|角色|今晚见！\n【/手机】' : side === 'recvBg' ? '【手机】\n左|对方|今天吃什么\n左||饺子怎么样\n【/手机】' : '【手机】\n右|我|正合我意\n右||那就出发\n【/手机】')) });
 
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -7414,7 +7468,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     if(event.key===renderLimitKey || event.key===null)scheduleFrameScan(0);
     if(event.key===fontSwitchKey)phoneUi.sync();
     if(event.key===rendererKey || event.key===null) switchRenderer(readLocal(rendererKey,true)!==false,false);
-    if(event.key?.startsWith(profileKey) && event.key===profileKey+currentScope().key){
+    if(event.key===sharedCastKey || event.key===profileKey+currentScope().key){
       syncThemes();
       scheduleFrameScan(0);
     }else if(event.key===null)syncThemes();
@@ -7440,7 +7494,6 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     state.themeObserver?.disconnect();
     host.clearTimeout(state.scanTimer);
     state.eventStops.splice(0).forEach(stop=>stop());
-    state.beautyListener?.stop?.();
     standby.destroy();
     phoneUi.destroy();
     imageGeneration.destroy();
@@ -7484,9 +7537,6 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   state.themeObserver = new host.MutationObserver(syncThemes);
   state.themeObserver.observe(rootDocument.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
   host.addEventListener('storage', onStorage);
-  if (typeof getButtonEvent === 'function' && typeof eventOn === 'function') {
-    state.beautyListener = eventOn(getButtonEvent("酥酥叽 ONLINE · 合并版"), phoneUi.show);
-  }
   state.showSettings=phoneUi.show;
   window.addEventListener('pagehide', state.destroy, { once: true });
   console.info('[聊天气泡] 扩展已启动');
