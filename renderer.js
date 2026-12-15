@@ -3133,7 +3133,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   function stickerLinks(entries){
     const links=new Map();
     for(const row of entries){
-      if((row.name ?? row.comment)!==stickerDataTitle)continue;
+      if((row.comment ?? row.name)!==stickerDataTitle)continue;
       for(const [name,url] of stickerTable(row.content))links.set(name,url);
     }
     return links;
@@ -3150,58 +3150,117 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     return stickerListMark+'可用名称：'+[...table.keys()].join('、')+
       '\n适合时使用 [sticker|发送方|表情名]，名称原样填写，不写群名、引号或链接。不合适时可用单个 emoji 或颜文字。\n</sticker_library>';
   }
-  function constantEntry(uid,name,content,order=800){
-    return {uid,name,enabled:true,content,probability:100,
-      strategy:{type:'constant',keys:[],keys_secondary:{logic:'and_any',keys:[]},scan_depth:'same_as_global'},
-      position:{type:'at_depth',role:'system',depth:0,order},
-      recursion:{prevent_incoming:true,prevent_outgoing:true,delay_until:null},
-      effect:{sticky:null,cooldown:null,delay:null}};
+  // The array-only helper replaces the whole document and drops book-level
+  // extensions (including presetTransfer.worldbookEntryGrouping). Keep the
+  // native document intact and apply a synchronous edit to its latest copy.
+  async function editWorldEntries(book,check,edit){
+    const wi=await import('/scripts/world-info.js');
+    if(!wi.loadWorldInfo || !wi.saveWorldInfo)throw Error('酒馆不支持完整世界书读写，已取消保存。');
+    check();
+    const source=await wi.loadWorldInfo(book);
+    check();
+    if(!source?.entries || typeof source.entries!=='object')throw Error('无法读取完整世界书，已取消保存。');
+    const data=structuredClone(source);
+    const rows=Object.values(data.entries).filter(Boolean);
+    let changed=false;
+    function add(comment,content,order,enabled=true){
+      // Keep existing UIDs and display positions, including script binding rows.
+      const used=new Set(Object.keys(data.entries).map(Number));
+      // Deleted members may still be referenced until the grouping UI next
+      // opens. Never give their IDs to a new sticker list or output rule.
+      const groups=data.extensions?.presetTransfer?.worldbookEntryGrouping;
+      if(Array.isArray(groups))for(const group of groups){
+        const members=Array.isArray(group?.memberUids)?group.memberUids:[];
+        for(const id of [group?.startUid,group?.endUid,...members])used.add(Number(id));
+      }
+      if(Array.isArray(data.originalData?.entries)){
+        for(const original of data.originalData.entries)used.add(Number(original?.uid ?? original?.id));
+      }
+      let displayIndex=0;
+      for(const row of rows){
+        used.add(Number(row.uid));
+        const index=Number(row.displayIndex ?? row.uid);
+        if(Number.isFinite(index))displayIndex=Math.max(displayIndex,index+1);
+      }
+      let uid=0;
+      while(used.has(uid))uid++;
+      const entry={
+        ...structuredClone(wi.newWorldInfoEntryTemplate ?? {}),
+        uid,displayIndex,comment,content,order,disable:!enabled,
+        key:[],keysecondary:[],constant:enabled,selective:!enabled,selectiveLogic:0,vectorized:false,
+        position:4,role:0,depth:0,scanDepth:null,probability:100,useProbability:true,
+        excludeRecursion:true,preventRecursion:true,delayUntilRecursion:false,
+        sticky:null,cooldown:null,delay:null,addMemo:true,
+      };
+      data.entries[uid]=entry;
+      rows.push(entry);
+      changed=true;
+    }
+    function update(entry,content,enabled){
+      if(entry.content!==content){
+        entry.content=content;
+        wi.setWIOriginalDataValue?.(data,entry.uid,'content',content);
+        changed=true;
+      }
+      const disable=!enabled;
+      if(Boolean(entry.disable)!==disable){
+        entry.disable=disable;
+        wi.setWIOriginalDataValue?.(data,entry.uid,'enabled',enabled);
+        changed=true;
+      }
+    }
+    edit({rows,add,update});
+    if(!changed)return rows;
+    check();
+    await wi.saveWorldInfo(book,data,true);
+    wi.reloadEditor?.(book);
+    check();
+    const saved=await wi.loadWorldInfo(book);
+    check();
+    if(!saved?.entries)throw Error('无法核实世界书更新，请重试。');
+    const groups=source.extensions?.presetTransfer?.worldbookEntryGrouping;
+    if(Array.isArray(groups) && groups.length && !saved.extensions?.presetTransfer?.worldbookEntryGrouping?.length){
+      throw Error('世界书保存后未读到原分组，请检查备份。');
+    }
+    return Object.values(saved.entries).filter(Boolean);
   }
-  const nextBookUid=entries=>entries.reduce((highest,entry)=>Math.max(highest,Number(entry.uid)||0),-1)+1;
-  const ownsStickerList=row=>[stickerListTitle,stickerListAlt].includes(row.name) && row.content?.startsWith(stickerListMark);
-  // Never rewrite unrelated prompts or an existing v15.8 library. A disabled
-  // template lets people maintain additional links in the worldbook itself.
-  function patchStickerEntries(entries,rules,mode){
-    const out=entries.slice(),find=name=>out.findIndex(row=>row.name===name);
-    const i=out.findIndex(ownsStickerList),list=out[i];
-    const disable=mode==='disable';
-    if(!disable && find(stickerDataTitle)<0){
-      const data=constantEntry(nextBookUid(out),stickerDataTitle,
-        '# 保持此条目关闭。每行填写 名称--图片直链，保存世界书后自动更新名录。\n# 这里的表情与插件本地库合并，同名优先使用本地链接。',100);
-      data.enabled=false;data.strategy.type='selective';out.push(data);
+  const ownsStickerList=row=>[stickerListTitle,stickerListAlt].includes(row.comment) && row.content?.startsWith(stickerListMark);
+  function patchStickerEntries({rows,add,update},rules,mode){
+    const list=rows.find(ownsStickerList);
+    if(mode==='disable'){
+      if(list)update(list,list.content,false);
+      return;
     }
-    const table=combinedStickers(rules,stickerLinks(out));
-    const content=stickerListContent(table);
-    if(disable){
-      if(list && list.enabled)out[i]={...list,enabled:false};
-    }else if(!content){
-      if(list && (list.enabled || list.content!==emptyStickerList))out[i]={...list,content:emptyStickerList,enabled:false};
-    }else if(list){
-      // Respect an intentionally disabled list. An empty list is disabled by us.
-      const enabled=mode==='publish' || list.enabled || list.content===emptyStickerList;
-      if(list.content!==content || list.enabled!==enabled)out[i]={...list,content,enabled};
-    }else{
-      const title=[stickerListTitle,stickerListAlt].find(name=>find(name)<0);
+    const taken=name=>rows.some(row=>row.comment===name);
+    if(!taken(stickerDataTitle)){
+      add(stickerDataTitle,
+        '# 保持此条目关闭。每行填写 名称--图片直链，保存世界书后自动更新名录。\n# 这里的表情与插件本地库合并，同名优先使用本地链接。',100,false);
+    }
+    const content=stickerListContent(combinedStickers(rules,stickerLinks(rows)));
+    if(list){
+      // Respect a manually disabled list when synchronizing in the background.
+      const enabled=!!content && (mode==='publish' || !list.disable || list.content===emptyStickerList);
+      update(list,content || emptyStickerList,enabled);
+    }else if(content){
+      const title=[stickerListTitle,stickerListAlt].find(name=>!taken(name));
       if(!title)throw Error('世界书内已有两个同名条目，未覆盖。请先调整名称。');
-      out.push(constantEntry(nextBookUid(out),title,content,799));
+      add(title,content,799);
     }
-    return out.length===entries.length && out.every((row,index)=>row===entries[index])?entries:out;
   }
   function acceptStickerEntries(scope,book,rows,rules,mode){
     const links=stickerLinks(rows),table=combinedStickers(rules,links);
     const list=rows.find(ownsStickerList);
     const active=mode!=='disable' && table.size>0;
-    if(active ? list?.content!==stickerListContent(table) || (mode==='publish' && !list.enabled) : list?.enabled)
+    if(active ? list?.content!==stickerListContent(table) || (mode==='publish' && list.disable) : list && !list.disable)
       throw Error('未能核实名录更新，请重试。');
     bookStickers={key:stickerScopeKey(scope,book),links:mode==='disable'?new Map():links};
-    return {count:table.size,extra:links.size,paused:active && !list.enabled,unsafe:rows.some(row=>row.name===stickerDataTitle && row.enabled)};
+    return {count:table.size,extra:links.size,paused:active && !!list.disable,unsafe:rows.some(row=>row.comment===stickerDataTitle && !row.disable)};
   }
   async function syncStickerBook(scope,mode='sync'){
     if(worldWriteBusy)throw Error('世界书正在更新，请稍后重试。');
     if(!scope.ready)throw Error('请先进入一个角色聊天或群聊。');
     const profile=chatProfile(scope),previous=activeStickerBook(profile,scope),api=worldApi();
     if(mode!=='publish' && !previous)throw Error('请先写入表情包名录。');
-    if(!api.read || !api.update)throw Error('请检查酒馆助手的世界书接口。');
     const check=()=>{
       assertWorldScope(scope);
       if(currentScope().chatId!==scope.chatId || activeStickerBook(chatProfile(scope),scope)!==previous)
@@ -3213,16 +3272,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const book=await currentWorldbook(api,scope,mode==='disable'?previous:'');
       check();
       if(mode==='sync' && book!==previous)throw Error('绑定的世界书已改变，请点「保存并更新名录」同步到当前绑定的书。');
-      let rows=await api.read(book);
-      check();
-      if(patchStickerEntries(rows,profile.rules,mode)!==rows){
-        await api.update(book,current=>{
-          check();
-          return patchStickerEntries(current,profile.rules,mode);
-        });
-        rows=await api.read(book);
-        check();
-      }
+      const rows=await editWorldEntries(book,check,editor=>patchStickerEntries(editor,profile.rules,mode));
       const result=acceptStickerEntries(scope,book,rows,profile.rules,mode);
       if(mode!=='sync'){
         const binding=mode==='disable'?'':book;
@@ -3363,16 +3413,12 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   }
   const legacyBookAppearance='【聊天气泡·数据】外观配置';
   const managedBookEntry='【聊天气泡】输出规则';
-  function managedRuleIndex(entries){
-    return entries.findIndex(entry=>entry.name===managedBookEntry);
-  }
   let worldWriteBusy=false;
   function worldApi() {
     const api=host.TavernHelper || {};
     return {
       read:typeof getWorldbook==='function' ? getWorldbook : api.getWorldbook,
       global:typeof getGlobalWorldbookNames==='function' ? getGlobalWorldbookNames : api.getGlobalWorldbookNames,
-      update:typeof updateWorldbookWith==='function' ? updateWorldbookWith : api.updateWorldbookWith,
       getChar:typeof getCharWorldbookNames==='function' ? getCharWorldbookNames : api.getCharWorldbookNames,
       chat:typeof getChatWorldbookName==='function' ? getChatWorldbookName : api.getChatWorldbookName,
     };
@@ -3426,7 +3472,6 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     if(!scope.ready) throw Error('请先进入一个角色聊天或群聊。');
     if(!disable && !content) throw Error('请先填写提示词。');
     const api=worldApi();
-    if(!api.read || !api.update) throw Error('酒馆助手未提供完整的世界书更新接口。');
     assertWorldScope(scope);
     worldWriteBusy=true;
     try {
@@ -3436,18 +3481,14 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const book=await currentWorldbook(api,scope,disable?previous:'');
       assertWorldScope(scope);
       const prompt=content.replace(oldStickerSuffix,'');
-      await api.update(book,entries=>{
-        assertWorldScope(scope);
-        const index=managedRuleIndex(entries),existing=entries[index];
-        const next=entries.slice();
-        if(disable && !existing)throw Error('未找到本插件的输出规则。');
-        if(existing)next[index]=disable?{...existing,enabled:false}:{...existing,...constantEntry(existing.uid,managedBookEntry,prompt)};
-        else next.push(constantEntry(nextBookUid(entries),managedBookEntry,prompt));
-        return next;
+      const rows=await editWorldEntries(book,()=>assertWorldScope(scope),({rows,add,update})=>{
+        const existing=rows.find(row=>row.comment===managedBookEntry);
+        if(existing)update(existing,disable?existing.content:prompt,!disable);
+        else if(disable)throw Error('未找到本插件的输出规则。');
+        else add(managedBookEntry,prompt,800);
       });
-      const rows=await api.read(book),entry=rows[managedRuleIndex(rows)];
-      assertWorldScope(scope);
-      if(!entry || (disable?entry.enabled:!entry.enabled || entry.content!==prompt))throw Error('未能核实世界书更新，请重试。');
+      const entry=rows.find(row=>row.comment===managedBookEntry);
+      if(!entry || (disable?!entry.disable:entry.disable || entry.content!==prompt))throw Error('未能核实世界书更新，请重试。');
       const latest=chatProfile(scope);
       saveProfile(scope,{
         ...bookBinding(scope,latest,disable?'':book,'rules'),
