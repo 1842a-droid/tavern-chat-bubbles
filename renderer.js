@@ -2047,40 +2047,122 @@ export function startBubbleRenderer() {
     const destination = target.slice(1).match(/../g).map(value => parseInt(value,16));
     return '#'+source.map((value,index)=>Math.round(value+(destination[index]-value)*amount).toString(16).padStart(2,'0')).join('').toUpperCase();
   }
-  const themeColors = {
-    '晴雨窗':['#1C4667','#96E4E1'], '龙胆与藤':['#44368A','#D3C0FF'],
-    '南瓜马车':['#4B251C','#FFA339'], '西柚冰茶':['#FF6B66','#FFE6AD'],
-    '皇家蓝金':['#203077','#E8BB5F'], '夜航薄荷':['#16252D','#38EFAE'],
-    '桃红柳绿':['#AF164F','#DAFA8A'], '胭脂水粉':['#741533','#FFAEC3'],
-    '复古胶卷':['#125B55','#FDCD87'], '莓果电波':['#521377','#FF70D4'],
-    '烟灰燕麦':['#575453','#F2E8D6'], '蓝莓苏打':['#2854E7','#A4F5FF'],
-    '柑橘海报':['#FFDF54','#F96037'], '深夜航线':['#122748','#214F65'],
-    '溏心抹茶':['#ECE9A7','#8CBA91'], '蝶豆苏打':['#D7C3FF','#92E9EC'],
-    '莓果霓虹':['#632166','#951F4C'], '红茶琥珀':['#FCE8BA','#E19A52'],
-    '雾城蓝调':['#C9D3E2','#8298BA'], '青柠电台':['#C9F355','#53DEB4'],
-    '碳墨黑胶':['#222324','#48434F'], '蓝莓芝士':['#FBF6DA','#B5A6ED'],
-    '陶土手作':['#F5D5B2','#DC8465'], '海盐西瓜':['#A5EBDF','#FF9B9F'],
-    '天鹅绒幕':['#57263C','#41265E'], '月下松林':['#1C3D39','#405638'],
-    '湖畔初雪':['#F3F9FF','#A1CBFC'], '杏仁可可':['#EFE0CA','#BD9479'],
-    '樱花奶油':['#FFFFFF','#FFF4FA'], '经典微信':['#FFFFFF','#9DF29F'],
-    '海盐蓝':['#EBF5FF','#D0E5F7'], '薄荷乌龙':['#EEF4E6','#C6E4D6'],
-    '蜜桃苏打':['#FFF0E4','#FAD2D6'], '紫藤夜雾':['#3E3656','#645181'],
-    '暖砂拿铁':['#FCF5E6','#E7C6A7'], '黑莓玫瑰':['#36283E','#A53F64'],
-    '青瓷月光':['#DDF0EF','#A6D2CB'], '深海微光':['#233145','#176074'],
+  // Each recipe specifies paper, text, outline and illustration accent.
+  // The optional third field is a pre-1.15 name used by saved themes only.
+  const paletteGroups={
+    '素纸':[
+      ['云母白','FAF9F6 353844 A4A5AF D7B67C'],
+      ['粉樱笺','FFF8FA 653E50 CB879E F2B5A6','樱花奶油'],
+      ['栀子酪','FFF5DD 584129 C49A55 E8BF50','暖砂拿铁'],
+      ['榛果乳','F4E8D9 543C32 B08364 DEAA84','杏仁可可'],
+      ['雪映湖','F3FAFF 2E4761 76A3C7 B3DCD9','湖畔初雪'],
+      ['紫砂糖','FFF8E7 4F4264 A692C7 E5B872','蓝莓芝士'],
+      ['梨花月','F5F8EA 434F37 90A470 E2C877'],
+      ['浅藤纸','F7F4FF 4C4464 A699C6 E2AFC7'],
+      ['象牙印','FEF5EC 613734 C27768 C9A05C'],
+      ['银杏灰','EEEDE8 404341 93988A D6AA4D'],
+      ['铅笔稿','ECEFF2 303843 8895A6 AFB9C6'],
+      ['麦灰绒','E5DDD2 49413B A29280 C08C65','烟灰燕麦'],
+    ],
+    '花果':[
+      ['桃子冰','FFE9E1 733B3B DE887F FFAC72','蜜桃苏打'],
+      ['柚花露','FFDAD0 713535 D65B57 F6AD57','西柚冰茶'],
+      ['草莓雪','FFE5EE 74334C DC7597 F09A80'],
+      ['荔枝冻','FCEDEF 713747 C6687A 99AE77'],
+      ['月季园','F8D7E3 652E4C C36B91 91AD86'],
+      ['绯桃枝','F6BFC6 652032 AB455D 8DA955','桃红柳绿'],
+      ['山茶粉','F2CBD0 623237 B76D77 D9A650'],
+      ['玫瑰盐','EFC1BB 572F31 AB625F D78461'],
+      ['石榴籽','9C354B FFF4E9 F8B89A E9C35F'],
+      ['胭红绸','782740 FFE8EB E697AA F4C085','胭脂水粉'],
+      ['覆盆子','70264F FFF0FA F19BBE BCA8FF'],
+      ['樱桃酒','541D2D FFECDD D88081 EFC16C'],
+    ],
+    '青绿':[
+      ['柳芽糖','E2F8D5 305535 76AD62 4ABF90','经典微信'],
+      ['青梅露','E5EFD5 3D5433 88A55B D6AE47','薄荷乌龙'],
+      ['抹茶酥','ECEABF 47502B 93A05A C48D4D','溏心抹茶'],
+      ['青柠冰','DBF3A7 35501F 73A53B 35B995','青柠电台'],
+      ['碧玉瓷','DBF1EC 294F50 65A99C B69862','青瓷月光'],
+      ['瓜田雨','C8F0DE 264F43 54A887 EC7972','海盐西瓜'],
+      ['竹影窗','C7DEC1 2C4933 6B945F C89659'],
+      ['桉叶雾','BFDAD3 264944 54877F AB8175'],
+      ['翡翠湾','11675B E7FFF5 75D6BE F7C573'],
+      ['旧邮局','204F45 FFF2D9 DAB276 91C7A1','复古胶卷'],
+      ['松针月','1D4038 E7F3DA 95BD87 C5AE68','月下松林'],
+      ['墨竹青','263C2B F4F7DF B0C88B DCAD67'],
+    ],
+    '水蓝':[
+      ['海风信','E4F3FF 2A4663 69A0CE 76C9C5','海盐蓝'],
+      ['雨后街','D5E1EF 32435D 7894B9 C38F76','雾城蓝调'],
+      ['冰川蓝','C7EEFF 234962 4AA6CC 80C9AD'],
+      ['白帆湾','C9DEF9 253F70 608DD1 E9936E'],
+      ['潮汐线','ACE3EC 234756 4093AA E3AB63'],
+      ['天青釉','AFCFDA 253F50 558699 AB7754'],
+      ['铃兰蓝','BACCF7 273C68 667FC4 9A79C7'],
+      ['靛蓝冰','3054B0 F4FBFF 95D9FF 71F0D6','蓝莓苏打'],
+      ['玻璃雨','204969 E8FBFF 84D7DB 89AFF3','晴雨窗'],
+      ['蓝金冠','242F68 FFF6DE E6B95E F49B74','皇家蓝金'],
+      ['群青瓷','223C81 F2F4FF A5B8FF E3DEF8'],
+      ['远洋灯','183C57 E6F8FC 7EB8D4 F3AB62'],
+    ],
+    '藤紫':[
+      ['芋泥霜','F0E6FF 50346B A78BCE DF95BA'],
+      ['丁香雨','E6D7F2 523A69 9D7BB6 759FB0'],
+      ['蝶羽冰','E0D6FF 4B396D 967AC9 53B5C2','蝶豆苏打'],
+      ['紫罗兰','D8C4EE 472F61 8D5FB5 E3919B'],
+      ['暮云糖','D4CCF0 3F385F 7A70AC F2A977'],
+      ['鸢尾蓝','C9C9F1 333660 7277BF 9B6EBF'],
+      ['藤萝架','493984 F8F1FF C9B1F5 F2A6BB','龙胆与藤'],
+      ['葡萄灯','54266B FFF1FF E69AE8 83D5EB','莓果电波'],
+      ['莓紫夜','672756 FFE9F6 EE91BA BFA0FF','莓果霓虹'],
+      ['丝绒兰','4C2545 FCEAF0 CD91AD CBA469','天鹅绒幕'],
+      ['暮藤烟','403856 F2EAFB B4A5DB E2AB93','紫藤夜雾'],
+      ['星云紫','302455 EAE6FF 9887EA 53D3D6'],
+    ],
+    '暖橙':[
+      ['杏花蜜','FFE4BE 603716 D68D45 C97154'],
+      ['琥珀茶','FBE3AE 623D20 C48B3C DB6C39','红茶琥珀'],
+      ['柑橘糖','FFE58A 60370D DA7A2D EE5B3D','柑橘海报'],
+      ['蜂蜡黄','F5D476 504019 BA8A30 9C7135'],
+      ['枇杷橙','FFCA85 61310E C26729 EA8654'],
+      ['红陶罐','F5D1B9 643728 C27C5C 759B92','陶土手作'],
+      ['落日沙','F6B893 632A20 B75C40 C87836'],
+      ['肉桂卷','E2BEA2 4E2F20 9D6445 B18245'],
+      ['枫叶火','843F24 FFF4DC EEB276 FF8460'],
+      ['南瓜灯','532E20 FFF0D0 F4A448 D7C262','南瓜马车'],
+      ['焦糖木','513627 FFF1DE D49C70 E8C688'],
+      ['黑巧酥','3B2827 FFEBDD C3836D D4AA83'],
+    ],
+    '深夜':[
+      ['黑曜石','191B20 F0F1F5 9097A6 C7CDD9','碳墨黑胶'],
+      ['月面银','303640 E8EDF4 9FAEBF C1DCFB'],
+      ['夜行船','132842 E2F0FF 719BCA F3BE77','深夜航线'],
+      ['蓝鲸歌','143446 DAF7F8 55B5BD 7B9CE8','深海微光'],
+      ['荧光藻','112E31 D6FFF2 51DBB4 A4E879','夜航薄荷'],
+      ['苔原夜','202D25 EAF5D9 98BC85 D6BA71'],
+      ['黑茶金','292321 F7ECCA CCA566 E78857'],
+      ['煤火橙','272023 FFE8DE E88C65 F0BF71'],
+      ['夜玫瑰','392635 FFE5EF DF86A2 A792E4','黑莓玫瑰'],
+      ['霓虹巷','271B37 FAEAFF FD83CA 65DAED'],
+      ['极光带','171F37 E9EEFF 909CF8 66E3CA'],
+      ['墨蓝屏','101B28 DAEBFF 61AAEF EBA8EA'],
+    ],
   };
-  const colorwayName=value=>typeof value==='string' && Object.hasOwn(themeColors,value)?value:'';
-  function themePalette(name){
-    const [base,accent]=themeColors[name];
-    const contrast=foreground(base);
-    const rim=mixColour(accent,contrast,foreground(accent)===contrast ? .35 : .08);
-    const ink=mixColour(rim,contrast,.68);
-    return {base,accent,rim,ink};
+  const themeColors=new Map(),previousColorways=new Map();
+  for(const [group,entries] of Object.entries(paletteGroups)){
+    for(const [name,colors,previous] of entries){
+      const [base,ink,rim,accent]=colors.split(' ').map(hex=>'#'+hex);
+      themeColors.set(name,{group,base,ink,rim,accent});
+      if(previous)previousColorways.set(previous,name);
+    }
   }
+  const colorwayName=value=>themeColors.has(value)?value:previousColorways.get(value) || '';
   // Repaint only artwork supplied by the theme. Preserve opacity and the
   // relative lightness of highlights, shadows and fine lines in embedded SVG.
   function recolorArt(art,name){
     if(!name || !art)return art;
-    const {base,accent,ink,rim}=themePalette(name);
+    const {base,accent,ink,rim}=themeColors.get(name);
     const dark=foreground(base)==='#FFFFFF';
     const low=dark?mixColour(base,'#000000',.55):ink;
     const high=dark?ink:mixColour(base,'#FFFFFF',.65);
@@ -2088,7 +2170,9 @@ export function startBubbleRenderer() {
       const hex=code.length<5?[...code].map(c=>c+c).join(''):code;
       const [r,g,b]=hex.match(/../g).map(c=>parseInt(c,16));
       const light=(r*.299+g*.587+b*.114)/255;
-      const middle=mixColour(rim,accent,Math.max(r,g,b)/255*.65);
+      // Keep muted lines close to the rim and give bright motifs the accent.
+      const chroma=(Math.max(r,g,b)-Math.min(r,g,b))/255;
+      const middle=mixColour(rim,accent,Math.min(1,chroma*1.8));
       const tone=light<.5?mixColour(low,middle,light*2):mixColour(middle,high,light*2-1);
       return prefix+tone.slice(1)+hex.slice(6);
     });
@@ -3559,8 +3643,6 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
 #tcb-settings-panel .susu-config-actions button:disabled{opacity:.5;cursor:default}
 #tcb-settings-panel .susu-config-status{margin:0;color:var(--susu-muted);font-size:12px;overflow-wrap:anywhere}
 #tcb-settings-panel .susu-config-status[data-error="true"]{color:#ba4258}
-#tcb-settings-panel .susu-config-actions [data-palette]{display:inline-flex;align-items:center;gap:5px}
-#tcb-settings-panel .susu-config-actions [data-palette] i{width:21px;height:14px;border:1px solid #8894a466;border-radius:4px}
 #tcb-settings-panel .susu-scope-text{font-size:13px;font-weight:650;color:var(--susu-text);overflow-wrap:anywhere}
 #tcb-settings-panel .susu-actor-list{gap:4px;margin:0}
 #tcb-settings-panel .susu-actor-list details.susu-config-card{padding:5px 9px}
@@ -3747,35 +3829,58 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const rolePreview=card('气泡预览');
     rolePreview.classList.add('susu-live');
     rebuildRoleMenus();
-    const colorBox=card('配色',true), palette=element('div','susu-config-actions studio-palette');
-    for(const name of ['',...Object.keys(themeColors)]){
-      const label=name || '原始配色';
-      const scheme=name && themePalette(name);
-      const control=button(label,report(appearanceStatus,()=>{
-        scoped();
-        const current=phone.editorTheme();
-        const colors=studioById.get(current.ornament)?.colors;
-        const {base,ink,rim}=scheme || {base:colors?.[2],ink:colors?.[3],rim:colors?.[4]};
-        phone.save({
-          colorway:name,recvBg:base || themeSeed.recvBg,ownerBg:base || themeSeed.ownerBg,
-          recvPreset:'custom',ownerPreset:'custom',
-          paint:cleanPaint({...current.paint,bg:'',text:ink || '',border:rim || ''}),
-        });
-        syncPaintFields();
-        updatePreview();
-        setStatus(appearanceStatus,'正在预览「'+label+'」。');
-      }));
-      if(scheme){
-        const swatch=element('i');
-        swatch.style.background='linear-gradient(110deg,'+scheme.base+' 45%,'+scheme.rim+' 45% 75%,'+scheme.ink+' 75%)';
-        swatch.setAttribute('aria-hidden','true');
-        control.prepend(swatch);
-      }
+    const colorBox=card('配色',true);
+    const palette=element('div','studio-palette'),groups=element('div','studio-color-groups');
+    const colorRow=element('div','studio-color-row'),colorName=element('span');
+    groups.setAttribute('role','group');
+    groups.setAttribute('aria-label','配色色系');
+    let activeGroup=Object.keys(paletteGroups)[0];
+    function filterColors(group){
+      activeGroup=group;
+      for(const tab of groups.children)tab.setAttribute('aria-pressed',String(tab.dataset.group===group));
+      for(const option of palette.children)option.hidden=!!group && option.dataset.group!==group;
+    }
+    for(const group of [...Object.keys(paletteGroups),'']){
+      const tab=button(group || '全部',()=>filterColors(group));
+      tab.dataset.group=group;
+      groups.append(tab);
+    }
+    function chooseColor(name){
+      scoped();
+      const current=phone.editorTheme();
+      const colors=studioById.get(current.ornament)?.colors;
+      const {base,ink,rim}=themeColors.get(name) || {base:colors?.[2],ink:colors?.[3],rim:colors?.[4]};
+      phone.save({
+        colorway:name,recvBg:base || themeSeed.recvBg,ownerBg:base || themeSeed.ownerBg,
+        recvPreset:'custom',ownerPreset:'custom',
+        paint:cleanPaint({...current.paint,bg:'',text:ink || '',border:rim || ''}),
+      });
+      syncPaintFields();
+      updatePreview();
+      setStatus(appearanceStatus,'正在预览「'+(name || '原始配色')+'」。');
+    }
+    const restoreColor=button('原始配色',report(appearanceStatus,()=>chooseColor('')));
+    colorRow.append(colorName,restoreColor);
+    for(const [name,scheme] of themeColors){
+      const control=button(name,report(appearanceStatus,()=>chooseColor(name)));
       control.dataset.palette=name;
+      control.dataset.group=scheme.group;
+      control.style.backgroundColor=scheme.base;
+      control.style.color=scheme.ink;
+      control.style.borderColor=scheme.rim;
+      control.style.setProperty('--tcb-accent',scheme.accent);
       palette.append(control);
     }
+    function syncColors(name){
+      const group=themeColors.get(name)?.group;
+      if(group && activeGroup)activeGroup=group;
+      filterColors(activeGroup);
+      colorName.textContent=name ? '当前 · '+name : '跟随主题原色';
+      restoreColor.setAttribute('aria-pressed',String(!name));
+      for(const option of palette.children)option.setAttribute('aria-pressed',String(option.dataset.palette===name));
+    }
     colorBox.open=true;
-    colorBox.append(element('p','susu-plan-hint','保留当前造型，统一调整气泡底色、文字、边框和图案。'),palette);
+    colorBox.append(colorRow,groups,palette);
     const streamBox=card('聊天显示');
     const headingBox=card('群聊标题');
     const layoutStatus=element('p','susu-config-status');
@@ -4011,7 +4116,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       showFont();
       const theme=phone.editorTheme(), paint=theme.paint || {};
       for(const tile of shelf.children)tile.setAttribute('aria-pressed',String(tile.dataset.finish===finishOf(theme.finish)));
-      for(const option of palette.children)option.setAttribute('aria-pressed',String(option.dataset.palette===colorwayName(theme.colorway)));
+      syncColors(colorwayName(theme.colorway));
       const sideColor=applyTo.value==='user'?theme.ownerBg:theme.recvBg;
       for(const [key,{control,picker}] of Object.entries(paintInputs)) {
         control.value=paint[key] || '';
@@ -4735,10 +4840,16 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
 #tcb-settings-panel .susu-config-status:empty{display:none}
 #tcb-settings-panel .susu-layout-page>.susu-config-status,#tcb-settings-panel .susu-role-page>.susu-config-status{position:sticky;bottom:5px;top:106px;z-index:4;background:var(--susu-soft);padding:8px 12px;border-radius:9px}
 #tcb-settings-panel .susu-config-status{grid-column:1/-1;font-size:12px;color:var(--susu-accent);margin:0}
-#tcb-settings-panel .studio-palette{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}
-#tcb-settings-panel .studio-palette button{display:flex;align-items:center;gap:8px;padding:5px 8px;background:var(--susu-surface);font-size:12px}
-#tcb-settings-panel .studio-palette button[aria-pressed=true]{background:#eee9ff;color:#49379b;outline:2px solid var(--susu-accent);outline-offset:-2px}
-#tcb-settings-panel .studio-palette [data-palette] i{border-radius:5px;width:28px;height:22px;flex-shrink:0}
+#tcb-settings-panel .studio-color-row{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:4px 0 9px;font-size:12px;color:var(--susu-muted)}
+#tcb-settings-panel .studio-color-row button{background:var(--susu-soft);color:var(--susu-accent);font-size:12px;padding:6px 10px;border-radius:14px;border:0;min-height:30px}
+#tcb-settings-panel .studio-color-groups{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;background:var(--susu-bg);border-radius:13px}
+#tcb-settings-panel .studio-color-groups button{padding:5px 0;background:transparent;color:var(--susu-muted);border:0;box-shadow:none;min-height:32px;font-size:13px;border-radius:9px}
+#tcb-settings-panel .studio-color-groups button[aria-pressed=true]{color:white;background:var(--susu-accent);outline:none}
+#tcb-settings-panel .studio-palette{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(82px,100%),1fr));gap:9px;margin:13px 0 3px}
+#tcb-settings-panel .studio-palette button{display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 2px;border:1px solid;border-radius:12px 12px 12px 4px;font:600 13px/1.4 system-ui;min-height:41px;box-shadow:none;text-shadow:none}
+#tcb-settings-panel .studio-palette button::before{content:"";width:11px;height:11px;background:var(--tcb-accent);clip-path:polygon(50% 0,65% 35%,100% 50%,65% 65%,50% 100%,35% 65%,0 50%,35% 35%)}
+#tcb-settings-panel .studio-palette button[aria-pressed=true]{outline:2px solid var(--susu-accent);outline-offset:2px}
+#tcb-settings-panel .studio-palette button[hidden]{display:none!important}
 #tcb-settings-panel .susu-actor-list.susu-config{gap:6px}
 #tcb-settings-panel .susu-actor-list details.susu-config-card{padding:7px 11px}
 #tcb-settings-panel .susu-actor-list details.susu-config-card[open]{padding:11px 13px 14px}
