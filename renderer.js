@@ -47,9 +47,9 @@ export function startBubbleRenderer() {
     }
     return profile;
   }
-  function read() { return normalizeTheme(chatProfile().theme); }
+  function read() { return normalizeTheme(cardData(currentScope()).theme ?? initialTheme); }
   function editorTheme() { return draftTheme || read(); }
-  function previewOnly(on,theme=editorTheme()) { draftTheme=on ? theme : null; sync(); }
+  function setDraft(theme){draftTheme=theme;}
   function actorTheme(theme,name,player) {
     const value=normalizeTheme(theme);
     const field=player?'ownerBg':'recvBg';
@@ -129,8 +129,7 @@ export function startBubbleRenderer() {
     const match=String(value||'').match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
     return match?[Number(match[1]),Number(match[2]),Number(match[3])]:null;
   }
-  function hostThemeForeground() {
-    const raw=host.getComputedStyle(rootDocument.documentElement).getPropertyValue('--SmartThemeBodyColor').trim()||host.getComputedStyle(rootDocument.body).color||'#1C1C1E';
+  function hostThemeForeground(raw) {
     const rgb=parseColour(raw);
     if(!rgb)return '#111318';
     return (rgb[0]*299+rgb[1]*587+rgb[2]*114)/1000>=150?'#FFFFFF':'#111318';
@@ -183,8 +182,7 @@ export function startBubbleRenderer() {
 .ios-chat .susu-redpacket-word{color:#FA9D3B}
 .ios-chat .susu-redpacket-icon{display:inline-block;width:11px;height:14px;margin-right:5px;vertical-align:-2px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 44'%3E%3Crect width='34' height='44' rx='2' fill='%23F44740'/%3E%3Cpath d='M0 11L17 22L34 11V2Q34 0 32 0H2Q0 0 0 2Z' fill='%23FB5D50'/%3E%3Ccircle cx='17' cy='21' r='5.5' fill='%23FBD35B'/%3E%3C/svg%3E") center/contain no-repeat}
 `;
-  function group(document, profile, scope) {
-    const resolve=actorResolver(scope,profile.appearance);
+  function group(document,resolve) {
     for (const thread of document.querySelectorAll('.ios-thread')) {
       let previousSide = '', previousSender = '';
       const rows = [...thread.children];
@@ -215,14 +213,33 @@ export function startBubbleRenderer() {
       }
     }
   }
-  function apply(document, theme = read()) {
+  // A refresh shares a read-only snapshot. Edits always start a new pass.
+  function renderPass(){
+    const scope=currentScope(),profile=chatProfile(scope);
+    const hostText=host.getComputedStyle(rootDocument.documentElement).getPropertyValue('--SmartThemeBodyColor').trim()
+      || host.getComputedStyle(rootDocument.body).color || '#1C1C1E';
+    return {
+      scope,profile,theme:normalizeTheme(profile.theme),resolve:actorResolver(scope,profile.appearance),
+      hostText,transparentForeground:hostThemeForeground(hostText),
+      fontsEnabled:readLocal(fontSwitchKey,false)===true,
+    };
+  }
+  const phoneCss=css+profileCss+ornamentCss+studioCss+portraitCss+labelCss+finishCss;
+  function ensurePhoneStyle(document){
+    let style=document.getElementById('tcb-phone-css-v5');
+    if(!style){
+      style=document.createElement('style');
+      style.id='tcb-phone-css-v5';
+      style.textContent=phoneCss;
+      document.head.append(style);
+    }
+    return style;
+  }
+  function apply(document,pass=renderPass(),phoneStyle=ensurePhoneStyle(document)){
+    const {profile,resolve,hostText,transparentForeground}=pass;
     const previewFrame=document.defaultView?.frameElement;
-    if (previewFrame?.hasAttribute('data-preview-side') && previewFrame.dataset.previewMode!=='applied') theme=editorTheme();
-    let phoneStyle=document.getElementById('tcb-phone-css-v5');
-    if(!phoneStyle){phoneStyle=document.createElement('style');phoneStyle.id='tcb-phone-css-v5';document.head.append(phoneStyle);}
-    if(phoneStyle.textContent!==css+profileCss+ornamentCss+studioCss+portraitCss+labelCss+finishCss)phoneStyle.textContent=css+profileCss+ornamentCss+studioCss+portraitCss+labelCss+finishCss;
-    const hostText = host.getComputedStyle(rootDocument.documentElement).getPropertyValue('--SmartThemeBodyColor').trim() || host.getComputedStyle(rootDocument.body).color || '#1C1C1E';
-    const transparentForeground = hostThemeForeground();
+    const theme=previewFrame?.hasAttribute('data-preview-side') && previewFrame.dataset.previewMode!=='applied'
+      ? draftTheme || pass.theme : pass.theme;
     document.documentElement.style.setProperty('--host-ui-text', hostText);
     for (const chat of document.querySelectorAll('.ios-chat')) {
       chat.dataset.bubbleStyle = theme.style;
@@ -243,9 +260,8 @@ export function startBubbleRenderer() {
         chat.style.setProperty('--' + side + '-auto', text);
       }
     }
-    const scope=currentScope(), profile=chatProfile(scope);
-    group(document,profile,scope);
-    decorateChatRows(document,profile,scope);
+    group(document,resolve);
+    decorateChatRows(document,pass);
     updateChatHeading(document,profile.heading);
     const artwork=new Map();
     for(const row of document.querySelectorAll('.ios-msg')) {
@@ -311,21 +327,31 @@ export function startBubbleRenderer() {
       const rules=[...artwork.values()].join('\n');
       if(artStyle.textContent!==rules)artStyle.textContent=rules;
     } else artStyle?.remove();
-    applyChatFonts(document);
+    applyChatFonts(document,pass);
     alignBubbleGeometry(document);
     drawShapes(document);
   }
   function drawShapes(document) {
     const svgNS = 'http://www.w3.org/2000/svg';
-    // Read layout in one pass; SVG writes below must not force layout for every following bubble.
-    const measured=[...document.querySelectorAll('.ios-chat .susu-plain')].map(bubble=>({bubble,w:bubble.clientWidth,h:bubble.clientHeight}));
-    for (const {bubble,w,h} of measured) {
+    // Only shaped bubbles need measurements. Finish all cleanup and reads
+    // before drawing SVGs so a long thread does not alternate writes and layout.
+    const shapes=[];
+    for(const bubble of document.querySelectorAll('.ios-chat .susu-plain')){
       const row=bubble.closest('.ios-msg'),appearance=rowMaterials.get(row);
-      if(!appearance || row.dataset.rowShape!=='true' || bubble.classList.contains('susu-custom-paint')){
-        bubble.querySelector(':scope > .susu-ios-shape')?.remove();bubble.querySelector(':scope > .susu-bubble-backdrop')?.remove();delete bubble.dataset.susuPaintKey;continue;
+      if(appearance && row.dataset.rowShape==='true' && !bubble.classList.contains('susu-custom-paint')){
+        shapes.push({bubble,row,appearance});
+      }else{
+        bubble.querySelector(':scope > .susu-ios-shape')?.remove();
+        bubble.querySelector(':scope > .susu-bubble-backdrop')?.remove();
+        delete bubble.dataset.susuPaintKey;
       }
+    }
+    for(const shape of shapes){
+      shape.w=shape.bubble.clientWidth;
+      shape.h=shape.bubble.clientHeight;
+    }
+    for(const {bubble,row,appearance,w,h} of shapes){
       if(!w||!h)continue;
-
       const {theme,hex,accent,light,material:paint}=appearance;
       const left=row.dataset.chatAlign==='left',tail=row.classList.contains('susu-run-end');
       const key=[materialVersion,theme.style,theme.effect,hex,accent,w,h,left,tail,light,theme.floating].join('|');
@@ -442,11 +468,32 @@ export function startBubbleRenderer() {
       bubble.dataset.susuPaintKey=key;
     }
   }
+  let pendingPreview=0;
+  function cancelPreview(){
+    if(pendingPreview)host.cancelAnimationFrame(pendingPreview);
+    pendingPreview=0;
+  }
+  function queuePreview(){
+    if(pendingPreview || !panel?.isConnected)return;
+    pendingPreview=host.requestAnimationFrame(()=>{
+      pendingPreview=0;
+      const frame=panel?.querySelector('iframe[data-preview-side="actor"]');
+      const doc=frame?.contentDocument;
+      if(frame?.isConnected && documents.has(doc))apply(doc);
+    });
+  }
   function sync() {
-    const activeTheme = read();
-    for (const document of documents.keys()) {
-      if (document.defaultView?.frameElement?.isConnected === false) { unmount(document); continue; }
-      apply(document,activeTheme);
+    cancelPreview();
+    let pass;
+    for(const document of documents.keys()){
+      if(document.defaultView?.frameElement?.isConnected===false){unmount(document);continue;}
+      apply(document,pass??=renderPass());
+    }
+  }
+  function refreshStickers(){
+    const scope=currentScope(),pass={scope,profile:ruleSettings(scope)};
+    for(const doc of documents.keys()){
+      if(doc.defaultView?.frameElement?.isConnected)syncStickers(doc,pass);
     }
   }
   function save(patch,reset=false) {
@@ -461,13 +508,14 @@ export function startBubbleRenderer() {
       draftTheme=theme;
       const previewFrame=panel?.querySelector('[data-preview-side="actor"]');
       if(previewFrame) previewFrame.dataset.previewMode='draft';
-    } else try { saveProfile(currentScope(),{theme}); } catch (error) { host.alert(error.message); }
+      queuePreview();
+      return;
+    }
+    try { saveProfile(currentScope(),{theme}); } catch (error) { host.alert(error.message); }
     sync();
   }
-  function mount(document, preview = false) {
-    let phoneStyle=document.getElementById('tcb-phone-css-v5');
-    if(!phoneStyle){phoneStyle=document.createElement('style');phoneStyle.id='tcb-phone-css-v5';document.head.append(phoneStyle);}
-    if(phoneStyle.textContent!==css+profileCss+ornamentCss+studioCss+portraitCss+labelCss+finishCss)phoneStyle.textContent=css+profileCss+ornamentCss+studioCss+portraitCss+labelCss+finishCss;
+  function mount(document,pass) {
+    const phoneStyle=ensurePhoneStyle(document);
     document.querySelectorAll('.ios-color-panel').forEach(node => node.remove());
     // Replace the disclosure itself, so neither pointer nor keyboard can open settings from a title.
     for (const menu of document.querySelectorAll('details.ios-color-menu')) {
@@ -500,7 +548,7 @@ export function startBubbleRenderer() {
         notice.append(document.createTextNode(part));
       });
     }
-    apply(document);
+    apply(document,pass,phoneStyle);
     if (!documents.has(document)) {
       const redraw=()=>{if(documents.has(document)){alignBubbleGeometry(document);drawShapes(document);}};
       const observer = new host.ResizeObserver(redraw);
@@ -517,6 +565,7 @@ export function startBubbleRenderer() {
     documents.delete(document);
   }
   function closePanel() {
+    cancelPreview();
     standby.detach(panel);
     for (const observer of previewObservers.values()) observer.disconnect();
     previewObservers.clear();
@@ -583,21 +632,24 @@ export function startBubbleRenderer() {
       const document = frame.contentDocument;
       document.head.innerHTML = '<meta charset="UTF-8"><style>' + card.css + '</style>';
       document.body.innerHTML = card.markup;
-      mount(document, true);
+      mount(document);
       const compact = document.createElement('style');
       compact.textContent = 'body{padding:0}.ios-chat{width:100%;max-width:100%;padding:2px 0}.ios-chat .ios-color-menu,.ios-chat .ios-name{display:none}.ios-chat .ios-thread{gap:4px}.ios-chat .ios-msg{max-width:94%;margin-left:4px;margin-right:4px}.ios-chat .ios-msg+.ios-msg{margin-top:0}.ios-chat[data-bubble-style] .ios-bubble.susu-plain{font-size:10.5px;line-height:1.4;padding:4px 7px}.ios-chat[data-bubble-style="ios"] .susu-run-end .susu-plain::before{width:16px;height:14px}.ios-chat[data-bubble-style="ios"] .ios-right.susu-run-end .susu-plain::before{right:-3px}.ios-chat[data-bubble-style="ios"] .ios-left.susu-run-end .susu-plain::before{left:-3px}';
       if (frame.dataset.previewSide==='actor') {
         compact.textContent='body{padding:1px 0}.ios-chat{padding-bottom:2px;zoom:.82}.ios-chat .ios-color-menu{display:none}.ios-chat .ios-thread{min-height:38px;justify-content:center}';
       }
       document.head.append(compact);
-      const resize = () => { frame.style.height = Math.ceil(document.body.getBoundingClientRect().height + 2) + 'px'; };
+      const resize=()=>{
+        const height=Math.ceil(document.body.getBoundingClientRect().height+2)+'px';
+        if(frame.style.height!==height)frame.style.height=height;
+      };
       const observer = new host.ResizeObserver(resize); observer.observe(document.body); previewObservers.set(frame, observer); resize();
     }, { once: true });
     frame.srcdoc = '<!doctype html><html><head></head><body></body></html>';
     }
-    panel.showModal(); sync();
+    panel.showModal();
   }
-  return { mount, unmount, apply, sync, show, read, editorTheme, previewOnly, actorTheme, normalize:normalizeTheme, save, closeOnScopeChange(){if(panel && panelScope!==currentScope().key) closePanel();}, destroy() { closePanel(); for (const document of [...documents.keys()]) unmount(document); } };
+  return { mount, unmount, renderPass, sync, queuePreview, refreshStickers, show, editorTheme, setDraft, actorTheme, normalize:normalizeTheme, save, closeOnScopeChange(){if(panel && panelScope!==currentScope().key) closePanel();}, destroy() { closePanel(); for (const document of [...documents.keys()]) unmount(document); } };
 }
 
 
@@ -853,16 +905,20 @@ export function startBubbleRenderer() {
   function cutSkin(id,label,colors){
     return artSkin(id,label,colors,'0px',cutFace,cutBase,cutEdge);
   }
-  function inkFrame(bubble){
+  function measureFrame(bubble){
     const kind=bubble.dataset.susuOrnament;
     if(!cutFrames.has(kind))return;
-    const w=bubble.offsetWidth+14,h=bubble.offsetHeight+20,c=w/2;
+    const w=bubble.offsetWidth+14,h=bubble.offsetHeight+20;
     if(w<50 || h<45)return;
     const line=bubble.ownerDocument.defaultView.getComputedStyle(bubble).getPropertyValue('--rim').trim();
     const rim=/^#[a-f0-9]{3,8}$/i.test(line)?line:studioById.get(kind).colors[4];
     const colorway=colorwayName(bubble.dataset.tcbPalette);
     const key=[kind,w,h,rim,colorway].join('/');
     if(bubble.dataset.cutKey===key)return;
+    return {bubble,kind,w,h,rim,colorway,key};
+  }
+  function inkFrame({bubble,kind,w,h,rim,colorway,key}){
+    const c=w/2;
     bubble.dataset.cutKey=key;
     const mirror=svg=>svg+'<g transform="translate('+w+' 0) scale(-1 1)">'+svg+'</g>';
     const pair=(d,color)=>mirror('<path fill="'+color+'" d="'+d+'"/>');
@@ -899,7 +955,10 @@ export function startBubbleRenderer() {
     bubble.style.setProperty('--frame-ink',studioArt(w,h,stroke(d,rim,kind==='toast'?2:1.8)+recolorArt(art,colorway)));
   }
   function observeCutSamples(panel){
-    const observer=new host.ResizeObserver(entries=>{for(const {target} of entries)inkFrame(target);});
+    const observer=new host.ResizeObserver(entries=>{
+      const frames=entries.map(({target})=>measureFrame(target));
+      for(const frame of frames)if(frame)inkFrame(frame);
+    });
     for(const sample of panel.querySelectorAll('.studio-sample'))if(cutFrames.has(sample.dataset.susuOrnament))observer.observe(sample);
     panel.cutObserver=observer;
   }
@@ -1196,8 +1255,13 @@ export function startBubbleRenderer() {
     for(const {bubble,long,edge} of entries){
       if(bubble.style.getPropertyValue('--susu-border-x')!==edge) bubble.style.setProperty('--susu-border-x',edge);
       bubble.classList.toggle('susu-long',long);
-      inkFrame(bubble);
     }
+    const frames=[];
+    for(const {bubble} of entries){
+      const frame=measureFrame(bubble);
+      if(frame)frames.push(frame);
+    }
+    for(const frame of frames)inkFrame(frame);
   }
 
   const finishNames={plain:'原主题',veil:'柔焦边缘',prism:'水晶玻璃',frost:'细砂雾面',liquid:'液态玻璃',pearl:'贝母幻彩',paper:'手工纤纸',foil:'揉银箔',jelly:'果冻软糖',silk:'流霞缎面'};
@@ -2257,11 +2321,20 @@ export function startBubbleRenderer() {
     }
     return cast;
   }
-  function chatProfile(scope = currentScope()) {
-    const data = object(readLocal(profileKey+scope.key,{}));
+  function cardData(scope){
+    return object(readLocal(profileKey+scope.key,{}));
+  }
+  function chatProfile(scope=currentScope()){
+    const data=cardData(scope);
     return {
-      joined:data.joined===true,
-      theme:object(data.theme ?? initialTheme), appearance:cleanAppearance({...sharedCast(scope,data.appearance),layout:data.appearance?.layout}),heading:cleanChatHeading(data.heading),
+      joined:data.joined===true,theme:object(data.theme ?? initialTheme),
+      appearance:cleanAppearance({...sharedCast(scope,data.appearance),layout:data.appearance?.layout}),
+      heading:cleanChatHeading(data.heading),...ruleSettings(scope,data),
+    };
+  }
+  // Rule and sticker operations do not need to parse avatars and validate every NPC.
+  function ruleSettings(scope,data=cardData(scope)){
+    return {
       rules:{...sharedRules(scope,data.rules),enabled:data.rules?.enabled===true},
       worldbook:string(data.worldbook,240), groupWorldbooks:object(data.groupWorldbooks),
       // Before 1.15.1 both operations shared a binding. An explicit empty binding stays empty.
@@ -2365,6 +2438,13 @@ export function startBubbleRenderer() {
       ornament:ornamentName(value.ornament), finish:finishOf(value.finish), font:fontChoice(value.font), floating:value.floating===true,
     };
   }
+  function bubbleOptions(layout){
+    return {
+      textLimit:validTextLimit(layout?.textLimit)?layout.textLimit:defaultBubbleTextLimit,
+      userBubbles:layout?.userBubbles!==false,
+      fullBubbles:layout?.fullBubbles!==false,
+    };
+  }
   function cleanAppearance(input) {
     const data = object(input), roles = object(data.roles), layout = object(data.layout);
     const seen = new Set();
@@ -2386,9 +2466,7 @@ export function startBubbleRenderer() {
         avatars:['group','each','off'].includes(layout.avatars) ? layout.avatars : 'group',
         nameStyle:cleanLabel(layout.nameStyle),
         names:layout.names==='off'?'off':'both',
-        textLimit:validTextLimit(layout.textLimit)?layout.textLimit:defaultBubbleTextLimit,
-        userBubbles:layout.userBubbles!==false,
-        fullBubbles:layout.fullBubbles!==false,
+        ...bubbleOptions(layout),
         narratorName:string(layout.narratorName,60),
         sizes:Object.fromEntries(Object.entries(sizeFields).flatMap(([key,[,min,max]])=>{
           const value = Number(layout.sizes?.[key]);
@@ -2444,7 +2522,9 @@ export function startBubbleRenderer() {
       if(avatarCache.has(role))return avatarCache.get(role);
       const user = role === 'user';
       if (!user && scope.avatarId) {
-        return new URL('/characters/'+encodeURIComponent(scope.avatarId),host.location.href).href;
+        const uri=new URL('/characters/'+encodeURIComponent(scope.avatarId),host.location.href).href;
+        avatarCache.set(role,uri);
+        return uri;
       }
       let avatar='';
       // A one-floor window may still need the previous speaker's avatar.
@@ -2506,20 +2586,21 @@ export function startBubbleRenderer() {
 `;
   const rowPaint = new WeakMap();
   const rowMaterials = new WeakMap();
-  function decorateChatRows(document,profile,scope) {
-    syncStickers(document,profile.rules);
+  function decorateChatRows(document,pass) {
+    const {profile,scope,resolve}=pass;
+    syncStickers(document,pass);
     const appearance = profile.appearance, layout = appearance.layout;
     const sizes = {...layoutDefaults[layout.mode],...layout.sizes};
     const motionTargets=new Set();
     const reserveFrame=layout.avatars!=='off' && [...Object.values(appearance.roles),...appearance.npcs].some(actor=>portraitFrames.has(actor.avatarFrame) || Object.hasOwn(frameLights,actor.frameLight));
-    const resolve = actorResolver(scope,appearance);
     const frame = document.defaultView?.frameElement;
     const isPreview = frame?.hasAttribute('data-preview-side');
     // Keep the narrator's theme and side even if the display name matches a player.
     const isNarration = state.sources.get(frame)?.user===false;
     const actorPreview = frame?.dataset.previewSide==='actor';
     const useDraft = frame?.dataset.previewMode!=='applied';
-    const previewTarget = actorPreview && (actorTargets(scope,appearance).find(target=>target.id===frame.dataset.previewTarget) || actorTargets(scope,appearance)[1]);
+    const targets=actorPreview && actorTargets(scope,appearance);
+    const previewTarget=actorPreview && (targets.find(target=>target.id===frame.dataset.previewTarget) || targets[1]);
     for (const chat of document.querySelectorAll('.ios-chat')) {
       if (!isPreview || actorPreview) {
         chat.dataset.chatLayout = layout.mode;
@@ -2772,8 +2853,8 @@ export function startBubbleRenderer() {
     }
     return fontInventory={urls,faces};
   }
-  function applyChatFonts(doc){
-    const enabled=readLocal(fontSwitchKey,false)===true;
+  function applyChatFonts(doc,pass){
+    const enabled=pass.fontsEnabled;
     const inventory=hostFonts(),links=new Set(inventory.urls),inline=new Set();
     const hostRow=doc.defaultView?.frameElement?.closest('.mes');
     const fallback=hostRow?.querySelector('.mes_text') || rootDocument.getElementById('chat') || rootDocument.body;
@@ -2785,7 +2866,7 @@ export function startBubbleRenderer() {
       if(!bySide.has(side)){
         let source=fallback;
         if(!hostRow || (hostRow.getAttribute('is_user')==='true')!==side){
-          const sample=recentFloors().reverse().find(r=>(r.getAttribute('is_user')==='true')===side);
+          const sample=(pass.newestFloors??=recentFloors().reverse()).find(r=>(r.getAttribute('is_user')==='true')===side);
           source=sample?.querySelector('.mes_text') || fallback;
         }
         const family=host.getComputedStyle(source.querySelector(':scope > p') || source).fontFamily || 'system-ui';
@@ -3069,22 +3150,23 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         if(!state.destroyed && target.isConnected && target.scrollTop>=first-2)target.scrollTop=target.scrollHeight;
       }));
     }
-    function sync(){
+    function sync(scope=currentScope(),profile=cardData(scope),floors){
+      if(pending){host.cancelAnimationFrame(pending);pending=0;}
       const target=rootDocument.getElementById('chat');
       if(!target || !rendererActive || state.destroyed){reset();return;}
-      const scope=currentScope(),profile=chatProfile(scope),key=JSON.stringify([scope.key,scope.chatId]);
-      if(!profile.joined){
+      const key=JSON.stringify([scope.key,scope.chatId]);
+      if(profile.joined!==true){
         if(chat){const bottom=chat===target && target.scrollHeight-target.scrollTop-target.clientHeight<45;reset();if(bottom)pinBottom(target);}
         return;
       }
       if(chat!==target || scopeKey!==key){reset();chat=target;scopeKey=key;}
-      const list=recentFloors(chat).filter(row=>row.getAttribute('is_system')!=='true');
+      const list=(floors || recentFloors(chat)).filter(row=>row.getAttribute('is_system')!=='true');
       if(!list.length){reset();return;}
       const pinned=chat.scrollHeight-chat.scrollTop-chat.clientHeight<45;
       const wasJoined=chat.classList.contains('susu-stream');
       if(!style.isConnected)rootDocument.head.append(style);
       if(header.parentNode!==chat || (list[0].compareDocumentPosition(header) & 4))chat.prepend(header);
-      const {name,count}=profile.heading;
+      const {name,count}=cleanChatHeading(profile.heading);
       label(title,(name || (scope.group?scope.name:'线上聊天'))+(count?'（'+count+'）':''));
       title.title=title.textContent;
       label(action,tools?'返回群聊':'楼层操作');
@@ -3144,12 +3226,25 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     }
     return links;
   }
-  function combinedStickers(rules,external){
-    if(!external){
-      const scope=currentScope(),book=activeStickerBook(chatProfile(scope),scope);
-      external=book && bookStickers.key===stickerScopeKey(scope,book)?bookStickers.links:[];
+  // Only the most recently saved local library is cached. Worldbook links
+  // stay scoped to the active card and chat, and are merged on demand.
+  let cachedStickerText,cachedStickerTable;
+  function localStickers(rules){
+    const text=rules.stickers || '';
+    if(text!==cachedStickerText){
+      cachedStickerTable=stickerTable(text);
+      cachedStickerText=text;
     }
-    return new Map([...external,...stickerTable(rules.stickers)]);
+    return cachedStickerTable;
+  }
+  function combinedStickers(rules,external){
+    const local=localStickers(rules);
+    return external?.size ? new Map([...external,...local]) : local;
+  }
+  function visibleStickers(scope,profile){
+    const book=activeStickerBook(profile,scope);
+    const links=book && bookStickers.key===stickerScopeKey(scope,book)?bookStickers.links:null;
+    return combinedStickers(profile.rules,links);
   }
   function stickerListContent(table){
     if(!table.size)return '';
@@ -3265,11 +3360,11 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   async function syncStickerBook(scope,mode='sync'){
     if(worldWriteBusy)throw Error('世界书正在更新，请稍后重试。');
     if(!scope.ready)throw Error('请先进入一个角色聊天或群聊。');
-    const profile=chatProfile(scope),previous=activeStickerBook(profile,scope),api=worldApi();
+    const profile=ruleSettings(scope),previous=activeStickerBook(profile,scope),api=worldApi();
     if(mode!=='publish' && !previous)throw Error('请先写入表情包名录。');
     const check=()=>{
       assertWorldScope(scope);
-      if(currentScope().chatId!==scope.chatId || activeStickerBook(chatProfile(scope),scope)!==previous)
+      if(currentScope().chatId!==scope.chatId || activeStickerBook(ruleSettings(scope),scope)!==previous)
         throw Error('聊天或世界书已切换，请重新打开设置。');
     };
     worldWriteBusy=true;
@@ -3282,7 +3377,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const result=acceptStickerEntries(scope,book,rows,profile.rules,mode);
       if(mode!=='sync'){
         const binding=mode==='disable'?'':book;
-        saveProfile(scope,bookBinding(scope,chatProfile(scope),binding,'stickers'));
+        saveProfile(scope,bookBinding(scope,ruleSettings(scope),binding,'stickers'));
       }
       return {book,...result,previous:previous!==book?previous:''};
     }finally{worldWriteBusy=false;}
@@ -3291,11 +3386,11 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   const legacyTypes = 'text|voice|transfer|redpacket|image|sticker|call|location|file|system|typing';
   const legacyPattern = '\\[('+legacyTypes+')[|｜]([^\\[\\]\\r\\n]*[|｜][^\\[\\]\\r\\n]*)\\]';
   const legacyClock = /^(?:\d{1,2}[:：]\d\d(?::\d\d)?(?:\s?[ap]\.?m\.?)?|\d{4}[.\/-]\d{1,2}[.\/-]\d{1,2}.*)$/i;
-  function parseLegacyChat(source) {
-    const scope=currentScope(), resolve=actorResolver(scope,chatProfile(scope).appearance);
+  function parseLegacyChat(source,pass) {
+    const {scope,profile,resolve}=pass;
     const records=[...source.matchAll(new RegExp(legacyPattern,'gi'))].map(([,kind,record])=>[kind.toLowerCase(),splitFields(record)]);
-    const heading=chatProfile(scope).heading.name;
-    const stickers=records.some(([type])=>type==='sticker')?combinedStickers(chatProfile(scope).rules):null;
+    const heading=profile.heading.name;
+    const stickers=records.some(([type])=>type==='sticker')?(pass.stickers??=visibleStickers(scope,profile)):null;
     const document=rootDocument, phone=makeElement(document,'phone',{title:'线上聊天',syntax:'legacy'});
     let lastTime='';
     for(const [type,[sender='',...parts]] of records) {
@@ -3348,15 +3443,23 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const blocks=[];
     const complete=/【(手机|社媒|生活|游戏)(?:[|｜][^】\n]*)?】[\s\S]*?【\/\1】/g;
     for(const match of text.matchAll(complete)) if(!/^【生活[|｜]weather/i.test(match[0])) blocks.push({start:match.index,end:match.index+match[0].length,source:match[0]});
-    const legacy=[...text.matchAll(new RegExp(legacyPattern,'gi'))].filter(match=>!blocks.some(block=>match.index>=block.start && match.index<block.end));
-    let group=null;
-    for(const match of legacy) {
+    // Both match streams arrive in document order. Walk the enclosing cards
+    // once and slice each group only after its final message is known.
+    const completeCount=blocks.length;
+    let current=0,group=null;
+    for(const match of text.matchAll(new RegExp(legacyPattern,'gi'))){
+      while(current<completeCount && blocks[current].end<=match.index)current++;
+      if(current<completeCount && blocks[current].start<=match.index)continue;
       const end=match.index+match[0].length;
-      if (group && !text.slice(group.end,match.index).trim()) {
-        group.end=end; group.source=text.slice(group.start,end);
-      } else {
-        group={start:match.index,end,source:match[0]}; blocks.push(group);
+      if(group && !text.slice(group.end,match.index).trim())group.end=end;
+      else{
+        group={start:match.index,end};
+        blocks.push(group);
       }
+    }
+    for(let i=completeCount;i<blocks.length;i++){
+      const block=blocks[i];
+      block.source=text.slice(block.start,block.end);
     }
     return blocks.sort((a,b)=>b.start-a.start);
   }
@@ -3380,11 +3483,21 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       for(const child of node.childNodes) collect(child);
       if(isBlock)lineBreak();
     }
+    function chunkAt(offset){
+      let lo=0,hi=chunks.length;
+      while(lo<hi){
+        const mid=(lo+hi)>>>1;
+        if(chunks[mid].end<=offset)lo=mid+1;
+        else hi=mid;
+      }
+      const chunk=chunks[lo];
+      return chunk && chunk.start<=offset ? chunk : null;
+    }
     collect(container);
+    if(!text.includes('[') && !text.includes('【'))return;
     for(const block of findChatBlocks(text)) {
       if(block.source.includes('\uFFFC')) continue;
-      const first=chunks.find(chunk=>chunk.start<=block.start && chunk.end>block.start);
-      const last=chunks.find(chunk=>chunk.start<block.end && chunk.end>=block.end);
+      const first=chunkAt(block.start),last=chunkAt(block.end-1);
       if(!first || !last) continue;
       const range=document.createRange();
       range.setStart(first.node,block.start-first.start);
@@ -3481,7 +3594,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     assertWorldScope(scope);
     worldWriteBusy=true;
     try {
-      const profile=chatProfile(scope);
+      const profile=ruleSettings(scope);
       const previous=activeWorldbook(profile,scope);
       if(disable && !previous)throw Error('尚未写入世界书规则。');
       const book=await currentWorldbook(api,scope,disable?previous:'');
@@ -3495,7 +3608,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       });
       const entry=rows.find(row=>row.comment===managedBookEntry);
       if(!entry || (disable?!entry.disable:entry.disable || entry.content!==prompt))throw Error('未能核实世界书更新，请重试。');
-      const latest=chatProfile(scope);
+      const latest=ruleSettings(scope);
       saveProfile(scope,{
         ...bookBinding(scope,latest,disable?'':book,'rules'),
         rules:{enabled:false},
@@ -3589,8 +3702,9 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   function parseProseChat(markup,user=false) {
     const document=rootDocument;
     const phone=makeElement(document,'phone',{title:'',syntax:'legacy'});
+    const sender=user?{side:'right',name:currentScope().user}:{side:'left',name:'旁白'};
     for(const html of markup) {
-      const msg=makeElement(document,'msg',user?{side:'right',name:currentScope().user}:{side:'left',name:'旁白'});
+      const msg=makeElement(document,'msg',sender);
       const prose=makeElement(document,'susu-prose');
       proseHtml.set(prose,html);
       msg.append(prose); phone.append(msg);
@@ -3605,7 +3719,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     }
     const document=container.ownerDocument;
     function wrap(nodes) {
-      if(!nodes.length) return;
+      if(!nodes.length || nodes.every(node=>node.nodeType===3 && !node.data.trim()))return;
       const copy=document.createElement('div');
       copy.append(...nodes.map(node=>node.cloneNode(true)));
       for(const br of copy.querySelectorAll('br')) br.replaceWith('\n');
@@ -3794,7 +3908,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     }
     function updatePreview() {
       previewFrame.dataset.previewTarget=applyTo.value;
-      phone.sync();
+      phone.queuePreview();
     }
     applyTo.addEventListener('change',()=>{
       // Keep a pending edit when changing its destination.
@@ -3810,11 +3924,11 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       library.value=selected;
     }
     function refreshAppearance() {
-      phone.sync();
       scheduleFrameScan(0);
       buildLayout();
       buildActors();
-      updatePreview();
+      previewFrame.dataset.previewTarget=applyTo.value;
+      phone.sync();
     }
     function applyTheme(item) {
       const scope=scoped(), profile=chatProfile(scope), appearance=profile.appearance;
@@ -4107,7 +4221,6 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     for(const [id,label,base,ink,edge,swatch,radius] of studioPresets) {
       const tile=button('',()=>{
         presetTitle=label; themeName.value=label;
-        phone.previewOnly(true);
         previewFrame.dataset.previewMode='draft';
         phone.save({ornament:id,colorway:'',font:'auto',style:'original',effect:'solid',floating:false,recvBg:base,ownerBg:base,recvPreset:'custom',ownerPreset:'custom',paint:cleanPaint({text:ink,border:edge,radius})});
         setStatus(appearanceStatus,'');
@@ -4141,11 +4254,11 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       }
     }
     master.onchange=report(appearanceStatus,()=>{
-      writeLocal(fontSwitchKey,master.value==='on');showFont();phone.sync();updatePreview();
+      writeLocal(fontSwitchKey,master.value==='on');showFont();phone.sync();
     });
     family.onchange=()=>{
       const font=family.value;
-      phone.previewOnly(true);phone.save({font});
+      phone.save({font});
       previewFrame.dataset.previewMode='draft';showFont();updatePreview();
     };
     fontGrid.append(title('本设备总开关',master),title('当前主题',family));
@@ -4153,7 +4266,6 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const finishes=card('气泡材质'),shelf=element('div','finish-shelf');
     for(const [key,text] of Object.entries(finishNames)){
       const tile=button('',()=>{
-        phone.previewOnly(true);
         phone.save({finish:key});previewFrame.dataset.previewMode='draft';syncPaintFields();updatePreview();
       });
       const sample=element('span','finish-sample','晚安');
@@ -4192,7 +4304,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       control.addEventListener('change',()=>{saveField(key,control.value.trim(),control);if(picker && /^#[\da-f]{6}$/i.test(control.value))picker.value=control.value;});
     }
     function loadAppliedTheme(){
-      const scope=scoped(),profile=chatProfile(scope),base=phone.read();
+      const scope=scoped(),profile=chatProfile(scope),base=phone.normalize(profile.theme);
       const target=actorTargets(scope,profile.appearance).find(item=>item.id===applyTo.value);
       const actor=target?.id.startsWith('npc:') ? actorResolver(scope,profile.appearance)(target.name) : target?.actor;
       const saved=actor?.bubbleTheme;
@@ -4206,7 +4318,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         for(const [key,value] of Object.entries(base.paint))if(value)paint[key]=value;
         theme.paint=paint;
       }
-      phone.previewOnly(true,phone.normalize(theme));
+      phone.setDraft(phone.normalize(theme));
       presetTitle=saved?.name || (target ? target.name+'的气泡' : '');
       themeName.value=presetTitle;
       for(const tile of gallery.children)tile.setAttribute('aria-pressed',String(tile.dataset.themeId===theme.ornament));
@@ -4542,10 +4654,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
             } else appearance.npcs[index]=record;
           } else appearance.roles[key]=record;
           saveProfile(scope,{appearance:cleanAppearance(appearance)});
+          if(key==='npcEntry' && (index<0 || record.name!==actor.name))buildActors();
+          else rebuildRoleMenus();
+          previewFrame.dataset.previewTarget=applyTo.value;
           phone.sync();
-          if(key==='npcEntry' && (index<0 || record.name!==actor.name)) buildActors();
-          rebuildRoleMenus();
-          updatePreview();
           setStatus(status,'已保存 '+(record.name || label)+' 的设置。');
         })),
       );
@@ -4704,7 +4816,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         const saved=id.startsWith('npc:')?appearance.npcs[Number(id.slice(4))]:appearance.roles[id];
         if(saved) applyPortraitFrame(thumb,id.startsWith('npc:') && saved.avatarFrame==='inherit'?appearance.roles.npc.avatarFrame:saved.avatarFrame,false,(saved.frameAccent ?? (id.startsWith('npc:')?appearance.roles.npc.frameAccent:true))!==false);
       }
-      updatePreview();
+      phone.sync();
       const hidden=appearance.layout.avatars==='off';
       const muted=host.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       setStatus(pfNotice,'已保存 · '+target.name+(hidden?'。排版中已隐藏头像。':'')+(muted?' 系统已开启减少动态效果。':''));
@@ -5130,7 +5242,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     return shared;
   }
   function partyContent(rules,stickerBook){
-    const names=stickerBook?'':stickerListContent(stickerTable(rules.stickers));
+    const names=stickerBook?'':stickerListContent(localStickers(rules));
     return (rules.partyPrompt || partyDefault).replace(oldStickerSuffix,'')+(names?'\n'+names:'');
   }
   async function readStickerBooks(scope){
@@ -5149,10 +5261,11 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     if(!result.size)throw Error('当前绑定的世界书里没有可用的表情包链接库。');
     return result;
   }
-  function syncStickers(doc,rules){
+  function syncStickers(doc,pass){
     const slots=doc.querySelectorAll('.susu-sticker');
     if(!slots.length)return;
-    const table=combinedStickers(rules);
+    const {rules}=pass.profile;
+    const table=pass.stickers??=visibleStickers(pass.scope,pass.profile);
     for(const slot of slots){
       const name=slot.dataset.stickerName, src=slot.dataset.stickerSrc || lookupSticker(name,table);
       slot.style.setProperty('--sticker-size',Math.min(240,Math.max(40,Number(rules.stickerSize)||108))+'px');
@@ -5178,18 +5291,18 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     let draft={},rememberDraft;
     function showSync(scope,book,result,error){
       const key=stickerScopeKey(scope,book),current=currentScope();
-      if(state.destroyed || key!==stickerScopeKey(current,activeStickerBook(chatProfile(current),current)))return;
+      if(state.destroyed || key!==stickerScopeKey(current,activeStickerBook(ruleSettings(current),current)))return;
       const text=error?'名录未同步 · '+error.message:
         '「'+book+'」'+(result.count?'已同步 '+result.count+' 个名称':'无可用表情，名录未启用')+
         (result.extra?' · 世界书链接 '+result.extra+' 个':'')+
         (result.paused?'。名录已手动关闭，请在世界书中开启后供 AI 使用。':'')+
         (result.unsafe?'。请关闭世界书的链接库条目，避免图片网址进入提示词。':'');
       stickerStatus={key,text,error:!!error || result.unsafe || result.paused};
-      if(!error){phoneUi.sync();refreshPicker?.();}
+      if(!error){phoneUi.refreshStickers();refreshPicker?.();}
       refresh();
     }
     async function updateNames(scope){
-      const book=activeStickerBook(chatProfile(scope),scope);
+      const book=activeStickerBook(ruleSettings(scope),scope);
       if(!book)return;
       host.clearTimeout(stickerTimer);
       let result;
@@ -5199,13 +5312,13 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       return true;
     }
     function scheduleNames(changedBook){
-      const scope=currentScope(),book=activeStickerBook(chatProfile(scope),scope);
+      const scope=currentScope(),book=activeStickerBook(ruleSettings(scope),scope);
       if(!book || !scope.ready || state.destroyed || !rendererActive)return;
       if(typeof changedBook==='string' && changedBook!==book)return;
       host.clearTimeout(stickerTimer);
       stickerTimer=host.setTimeout(()=>{
         const current=currentScope();
-        if(state.destroyed || !rendererActive || stickerScopeKey(scope,book)!==stickerScopeKey(current,activeStickerBook(chatProfile(current),current)))return;
+        if(state.destroyed || !rendererActive || stickerScopeKey(scope,book)!==stickerScopeKey(current,activeStickerBook(ruleSettings(current),current)))return;
         if(worldWriteBusy){scheduleNames();return;}
         updateNames(scope);
       },650);
@@ -5215,7 +5328,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       try{release?.();}finally{release=null;remove?.([id]);}
     }
     function refresh(force=false){
-      const scope=currentScope(),profile=chatProfile(scope),rules=profile.rules;
+      const scope=currentScope(),profile=ruleSettings(scope),rules=profile.rules;
       const book=activeWorldbook(profile,scope),stickerBook=activeStickerBook(profile,scope);
       const content=book?'':partyContent(rules,stickerBook);
       const signature=JSON.stringify([scope.key,scope.chatId,scope.ready,rendererActive,book,rules.enabled,content]);
@@ -5239,7 +5352,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       panelSync?.(status,book,rules,stickerBook);
     }
     function attach(panel,close){
-      const scope=currentScope(),{rules}=chatProfile(scope);
+      const scope=currentScope(),{rules}=ruleSettings(scope);
       const el=(tag,cls='',label='')=>{const n=rootDocument.createElement(tag);n.className=cls;n.textContent=label;return n;};
       for(const node of [...panel.children])if(node.tagName!=='STYLE')node.remove();
       panel.dataset.susuTheme='paper';panel.dataset.susuDark='false';
@@ -5281,9 +5394,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
           writeLocal(sharedRulesKey,{...latest,...patch});
           Object.assign(rules,patch);
           note.textContent='已保存，所有角色卡和群聊共用。'+
-            (patch.partyPrompt && isWorldMode(chatProfile(scope),scope)?'当前世界书需单独更新。':'');
+            (patch.partyPrompt && isWorldMode(ruleSettings(scope),scope)?'当前世界书需单独更新。':'');
         }
-        refresh();phoneUi.sync();
+        refresh();
+        if(Object.hasOwn(patch,'stickers'))phoneUi.refreshStickers();
       };
       function promptText(){
         if(!prompt.value.trim())throw Error('请填写输出提示词。');
@@ -5298,13 +5412,12 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       enabled.type='checkbox';label.append(enabled,'临时注入');
       enabled.onchange=()=>{try{save({enabled:enabled.checked});}catch(e){note.textContent=e.message;refresh();}};
       async function publishRules(){
-        const result=await applyWorldbook(scope,chatProfile(scope).rules.partyPrompt || partyDefault);
+        const result=await applyWorldbook(scope,ruleSettings(scope).rules.partyPrompt || partyDefault);
         note.textContent='已更新「'+result.book+'」的输出规则。'+(result.previous?'原书「'+result.previous+'」未修改。如仍绑定，请停用其中的旧规则以免重复。':'');
       }
       const push=button('写入世界书',async()=>{savePrompt();await publishRules();},true);
       const stop=button('停用世界书规则',async()=>{
         await applyWorldbook(scope,'',true);
-        phoneUi.sync();refreshPicker?.();
         note.textContent='已停用本插件写入的输出规则，表情包名录不受影响。';
       });
       const world=actions(),editor=actions(),tools=actions();
@@ -5345,7 +5458,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         return item;
       };
       function loadPlan(){
-        const item=selection(),saved=chatProfile(scope).rules.partyPrompt || partyDefault;
+        const item=selection(),saved=ruleSettings(scope).rules.partyPrompt || partyDefault;
         if(prompt.value!==saved && prompt.value!==item.text && !host.confirm('替换尚未保存的编辑内容？'))return false;
         prompt.value=item.text;
         planInfo.textContent='已载入编辑框，保存提示词后生效。';
@@ -5369,7 +5482,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         button('载入',loadPlan),
         button('应用',()=>{
           if(!loadPlan())return;
-          savePrompt();planInfo.textContent=note.textContent+(!isWorldMode(chatProfile(scope),scope) && !chatProfile(scope).rules.enabled?' 打开「临时注入」或写入世界书后生效。':'');
+          savePrompt();planInfo.textContent=note.textContent+(!isWorldMode(ruleSettings(scope),scope) && !ruleSettings(scope).rules.enabled?' 打开「临时注入」或写入世界书后生效。':'');
         }),
         deletePlan
       );
@@ -5403,7 +5516,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const picker=el('div','sticker-picker');
       function renderPicker(){
         picker.replaceChildren();
-        for(const [name,url] of combinedStickers(chatProfile(scope).rules)){
+        for(const [name,url] of visibleStickers(scope,ruleSettings(scope))){
           const tile=button('',()=>{
             const input=rootDocument.querySelector('#send_textarea');
             if(!input || input.disabled || input.readOnly)throw Error('聊天输入框暂不可用。');
@@ -5442,7 +5555,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         host.clearTimeout(stickerTimer);
         await syncStickerBook(scope,'disable');
         stickerStatus={key:'',text:''};
-        phoneUi.sync();refreshPicker?.();
+        phoneUi.refreshStickers();refreshPicker?.();
         note.textContent='已停用表情包名录并停止自动同步，聊天规则未改动。';
       });
       syncActions.append(writeNames,retry,stopNames);
@@ -5453,7 +5566,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         recount();note.textContent='新增 '+added+' 条，已保留同名本地项。请保存链接库。';
       }),button('保存链接库',async()=>{
         saveLibrary();
-        if(!activeStickerBook(chatProfile(scope),scope)){renderPicker();return;}
+        if(!activeStickerBook(ruleSettings(scope),scope)){renderPicker();return;}
         note.textContent='已保存到本地，正在同步名录…';
         if(await updateNames(scope))note.textContent='已保存并同步表情包名称。';
         else{renderPicker();note.textContent='本地已保存。世界书同步失败，请查看上方提示后重试。';}
@@ -5786,9 +5899,9 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   function renderPhoneChildren(node, excluded = new Set()) {
     return [...node.childNodes].filter(child => !excluded.has(child)).map(renderPhoneInline).join('');
   }
-  function normalizePhoneSides(root){
+  function normalizePhoneSides(root,getPass){
     const owner=attribute(root,'owner').trim();if(!owner)return root;
-    const scope=currentScope(), resolve=actorResolver(scope,chatProfile(scope).appearance), ownerKey=nameKey(resolve(owner).name);
+    const {resolve}=getPass(),ownerKey=nameKey(resolve(owner).name);
     // Keep inherited names tied to the original side before correcting any rows.
     const previous={left:'',right:''};
     for(const node of root.children){
@@ -5802,9 +5915,9 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     }
     return root;
   }
-  function renderPhone(root) {
+  function renderPhone(root,getPass) {
     if(attribute(root,'mode')==='ai')return renderAiChat(root);
-    root = normalizePhoneSides(root);
+    root = normalizePhoneSides(root,getPass);
     if(root.querySelector('orderref[kind="gift"]')) root = tidyGiftMessages(root);
     const rows = [...root.children].map(node => {
       const tag = nameOf(node);
@@ -6994,9 +7107,9 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     };
   }
 
-  function renderCard(root) {
+  function renderCard(root,getPass=phoneUi.renderPass) {
     const tag = nameOf(root);
-    if (tag === 'phone') return renderPhone(root);
+    if (tag === 'phone') return renderPhone(root,getPass);
     if (tag === 'social' || tag === 'life') return renderSocial(root);
     if (tag === 'game') return renderGame(root);
     throw new Error('未知模块：' + tag);
@@ -7281,19 +7394,19 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     for(let i=0;i<8;i++){const next=source.replace(/<q(?:\s[^<>]*?)?\s*>([\s\S]*?)<\/q\s*>/gi,'$1');if(next===source)break;source=next;}
     return source;
   }
-  function parseText(text) {
+  function parseText(text,getPass=phoneUi.renderPass) {
     const html = unwrapQuoteMarkup(text).trim();
     if (/^<(phone|social|life|game)\b/i.test(html)) {
       const template = rootDocument.createElement('template');
       template.innerHTML = html;
       return template.content.firstElementChild;
     }
-    if (new RegExp('^'+legacyPattern,'i').test(html)) return parseLegacyChat(html);
+    if (new RegExp('^'+legacyPattern,'i').test(html)) return parseLegacyChat(html,getPass());
     return parseCompact(html, rootDocument);
   }
-  function parseSource(sourceTemplate) {
+  function parseSource(sourceTemplate,getPass) {
     const html = sourceTemplate.innerHTML.trim();
-    return parseText(/^<(phone|social|life|game)\b/i.test(html) ? html : sourceTemplate.content.textContent);
+    return parseText(/^<(phone|social|life|game)\b/i.test(html) ? html : sourceTemplate.content.textContent,getPass);
   }
 
   
@@ -7474,9 +7587,9 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     }
   }
 
-  function initializeDocument(document, kind) {
+  function initializeDocument(document,kind,pass) {
     if (kind === 'phone') {
-      phoneUi.mount(document);
+      phoneUi.mount(document,pass);
       state.documents.set(document, { kind });
     } else {
       state.documents.get(document)?.cleanup?.();
@@ -7519,8 +7632,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const row=rootDocument.querySelector('.mes[mesid="'+id+'"]');
     return row?.getAttribute('is_user')!=='true'&&row?.getAttribute('is_system')!=='true';
   }
-  function mayGenerateFrameImage(frame){
-    syncImageChat();if(state.generationActive)return false;let node=frame;
+  function mayGenerateFrameImage(frame,alreadySynced=false){
+    if(!alreadySynced)syncImageChat();
+    if(state.generationActive || !imageMessageIds.size)return false;
+    let node=frame;
     for(let depth=0;node&&depth<8;depth++){
       const row=node.closest?.('.mes[mesid]');
       if(row){const raw=row.getAttribute('mesid');return /^\d+$/.test(raw||'')&&imageMessageIds.has(Number(raw))&&row.getAttribute('is_user')!=='true';}
@@ -7577,15 +7692,20 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const savedSource = state.sources.get(frame);
       if (!document?.body || (!source && savedSource === undefined) || document.documentElement.dataset.susujjiRendered) return;
       if(state.frameDocuments.has(frame)&&state.frameDocuments.get(frame)!==document)releaseFrameDocument(frame);
-      const content=savedSource===undefined ? parseSource(source) : typeof savedSource==='string' ? parseText(savedSource) : parseProseChat(savedSource.prose,savedSource.user);
+      // Reuse the speaker lookup for parsing and drawing a single frame.
+      // Social and game cards never need a chat profile.
+      let pass;
+      const getPass=()=>pass??=phoneUi.renderPass();
+      const content=savedSource===undefined ? parseSource(source,getPass)
+        : typeof savedSource==='string' ? parseText(savedSource,getPass) : parseProseChat(savedSource.prose,savedSource.user);
       if(nameOf(content)==='life' && attribute(content,'type')==='weather')return;
-      const card = renderCard(content);
+      const card = renderCard(content,getPass);
       rememberTemplate(frame,document);
       document.head.innerHTML = '<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
         '<style>' + card.css + '</style>';
       document.body.innerHTML = card.markup;
       document.documentElement.dataset.susujjiRendered = '1';
-      initializeDocument(document, card.kind);
+      initializeDocument(document,card.kind,pass);
       state.frameDocuments.set(frame,document);
       if(card.kind==='phone' && frame.closest('#chat'))joinedChat.queue();
       imageGeneration.mount(document,mayGenerateFrameImage(frame));
@@ -7620,12 +7740,18 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       }
       frame.setAttribute('scrolling','no');
       document.documentElement.style.overflow='hidden';
-      const resize = () => { const last=document.body.lastElementChild,bs=document.defaultView.getComputedStyle(document.body),bottom=last?last.getBoundingClientRect().bottom:document.body.getBoundingClientRect().bottom,h=Math.ceil(bottom+(parseFloat(bs.paddingBottom)||0)+(parseFloat(bs.marginBottom)||0)+2);frame.style.setProperty('height',h+'px','important');frame.style.setProperty('min-height','0','important');frame.style.setProperty('max-height','none','important'); };
-      frame.style.setProperty('min-height','0','important');frame.style.setProperty('max-height','none','important');
-        const observer = new host.ResizeObserver(resize);
-        observer.observe(document.body);
-        state.sizes.set(frame, observer);
-        resize();
+      const resize=()=>{
+        const body=document.body,style=document.defaultView.getComputedStyle(body);
+        const bottom=(body.lastElementChild || body).getBoundingClientRect().bottom;
+        const height=Math.ceil(bottom+(parseFloat(style.paddingBottom)||0)+(parseFloat(style.marginBottom)||0)+2)+'px';
+        if(frame.style.height!==height || frame.style.getPropertyPriority('height')!=='important')frame.style.setProperty('height',height,'important');
+      };
+      frame.style.setProperty('min-height','0','important');
+      frame.style.setProperty('max-height','none','important');
+      const observer=new host.ResizeObserver(resize);
+      observer.observe(document.body);
+      state.sizes.set(frame,observer);
+      resize();
     } catch (error) {
       const document = frame.contentDocument;
       if (document?.body) {
@@ -7678,7 +7804,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   }
   function renderPlayerTurn(){
     scheduleFrameScan(50);
-    if(!rendererActive || state.destroyed || !chatProfile().joined)return;
+    if(!rendererActive || state.destroyed || cardData(currentScope()).joined!==true)return;
     const row=syncFloorWindow().reverse().find(item=>item.matches('[is_user="true"]:not([is_system="true"])'));
     const current=row?.querySelector('.mes_text');
     if(current && !current.querySelector('textarea.edit_textarea,[contenteditable=true]')){
@@ -7716,7 +7842,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     if(!rendererActive || state.destroyed)return;
     syncImageChat();
     const rows=syncFloorWindow();
-    const {joined,appearance:{layout:{fullBubbles,userBubbles,textLimit}}}=chatProfile();
+    const scope=currentScope(),profile=cardData(scope),joined=profile.joined===true;
+    const {fullBubbles,userBubbles,textLimit}=bubbleOptions(profile.appearance?.layout);
     syncBubbleTextLimit(textLimit);
     for(const row of rows){
       const user=row.getAttribute('is_user')==='true';
@@ -7730,12 +7857,19 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         if(!state.sources.has(frame) && frame.contentDocument)mountFloorSources(frame.contentDocument);
         bindFrame(frame);
         const doc=state.frameDocuments.get(frame);
-        if(doc && mayGenerateFrameImage(frame))imageGeneration.mount(doc,true);
+        if(doc && mayGenerateFrameImage(frame,true))imageGeneration.mount(doc,true);
       }
     }
-    joinedChat.sync();
+    joinedChat.sync(scope,profile,rows);
+  }
+  let themeFrame=0;
+  function queueThemeSync(){
+    if(!themeFrame && !state.destroyed)themeFrame=host.requestAnimationFrame(syncThemes);
   }
   function syncThemes() {
+    if(themeFrame)host.cancelAnimationFrame(themeFrame);
+    themeFrame=0;
+    if(state.destroyed)return;
     phoneUi.sync();
     joinedChat.queue();
   }
@@ -7743,8 +7877,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     if(event.key===renderLimitKey || event.key===null)scheduleFrameScan(0);
     if(event.key===fontSwitchKey)phoneUi.sync();
     if(event.key===rendererKey || event.key===null) switchRenderer(readLocal(rendererKey,true)!==false,false);
-    if(event.key===sharedRulesKey)standby.refresh();
-    if(event.key===sharedRulesKey || event.key===sharedCastKey || event.key===profileKey+currentScope().key){
+    if(event.key===sharedRulesKey){standby.refresh();phoneUi.refreshStickers();}
+    if(event.key===sharedCastKey || event.key===profileKey+currentScope().key){
       syncThemes();
       scheduleFrameScan(0);
     }else if(event.key===null)syncThemes();
@@ -7768,6 +7902,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     releaseRenderedChat();
     portraitMotion.destroy();
     state.themeObserver?.disconnect();
+    if(themeFrame)host.cancelAnimationFrame(themeFrame);
     host.clearTimeout(state.scanTimer);
     state.eventStops.splice(0).forEach(stop=>stop());
     standby.destroy();
@@ -7810,7 +7945,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     }
   });
   state.rootObserver.observe(rootDocument.documentElement, { childList: true, subtree: true });
-  state.themeObserver = new host.MutationObserver(syncThemes);
+  state.themeObserver = new host.MutationObserver(queueThemeSync);
   state.themeObserver.observe(rootDocument.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
   host.addEventListener('storage', onStorage);
   state.showSettings=phoneUi.show;
