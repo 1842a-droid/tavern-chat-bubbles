@@ -2019,6 +2019,8 @@ export function startBubbleRenderer() {
 
   const profileKey = 'susu_chat_profile_v1:';
   const sharedCastKey = 'tcb:shared-actors:v1';
+  const sharedRulesKey = 'tcb:local-rules:v1';
+  const planKey = 'susu_chat_prompt_plans_v1';
   const themeLibraryKey = 'susu_chat_themes_v1';
   const roleLibraryKey = 'susu_chat_role_sets_v1';
   const defaultBubbleTextLimit=70;
@@ -2226,7 +2228,7 @@ export function startBubbleRenderer() {
     const heading=object(value), count=Number(heading.count);
     return {name:string(heading.name,60),count:Number.isSafeInteger(count) && count>0 ? count : null};
   }
-  // Cards keep their own layout and rules. Only the active cast is shared.
+  // Share the active cast without moving layout or worldbook bindings.
   function sharedCast(scope,current) {
     const saved=readLocal(sharedCastKey,null);
     if(saved) return saved;
@@ -2260,7 +2262,8 @@ export function startBubbleRenderer() {
     return {
       joined:data.joined===true,
       theme:object(data.theme ?? initialTheme), appearance:cleanAppearance({...sharedCast(scope,data.appearance),layout:data.appearance?.layout}),heading:cleanChatHeading(data.heading),
-      rules:object(data.rules), worldbook:string(data.worldbook,240), groupWorldbooks:object(data.groupWorldbooks),
+      rules:{...sharedRules(scope,data.rules),enabled:data.rules?.enabled===true},
+      worldbook:string(data.worldbook,240), groupWorldbooks:object(data.groupWorldbooks),
       // Before 1.15.1 both operations shared a binding. An explicit empty binding stays empty.
       stickerWorldbook:string(data.stickerWorldbook ?? data.worldbook,240),
       groupStickerWorldbooks:object(data.groupStickerWorldbooks ?? data.groupWorldbooks),
@@ -2273,10 +2276,13 @@ export function startBubbleRenderer() {
     const oldCast=settingsStorage.getItem(sharedCastKey);
     const cast=patch.appearance ? JSON.stringify({roles,npcs}) : oldCast;
     // Preserve unmerged local data if migration could not be saved.
-    const appearance=cast ? {layout} : readLocal(key,{})?.appearance;
+    const previous=object(readLocal(key,{}));
+    const appearance=cast ? {layout} : previous.appearance;
+    // Keep the old local copy for recovery, but never mirror shared edits into cards.
+    const rules={...object(previous.rules),enabled:profile.rules.enabled===true};
     try {
       if(cast!==oldCast)settingsStorage.setItem(sharedCastKey,cast);
-      writeLocal(key,{...profile,appearance});
+      writeLocal(key,{...profile,appearance,rules});
     } catch(error) {
       if(cast!==oldCast){
         if(oldCast===null)settingsStorage.removeItem(sharedCastKey);
@@ -3492,7 +3498,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       const latest=chatProfile(scope);
       saveProfile(scope,{
         ...bookBinding(scope,latest,disable?'':book,'rules'),
-        rules:{...latest.rules,enabled:false},
+        rules:{enabled:false},
       });
       return {book,previous:previous!==book?previous:''};
     } finally { worldWriteBusy=false; }
@@ -5058,6 +5064,71 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     }
     return table;
   }
+  const builtins=[
+    {name:'普通聊天 · 私聊与群聊',text:everydayChat},
+    {name:'跑团群聊 · 原默认',text:partyDefault},
+  ];
+  function readPlans(){
+    const all=readLocal(planKey,[]);
+    return Array.isArray(all)?all.filter(x=>typeof x?.name==='string' && typeof x.text==='string'):[];
+  }
+  function promptPlanId(text,preferred,plans=readPlans()){
+    const choices=[...builtins.map(item=>['builtin:'+item.name,item]),...plans.map(item=>['saved:'+item.name,item])];
+    const matches=choices.filter(([,item])=>item.text.trim()===text.trim());
+    return matches.find(([id])=>id===preferred)?.[0] || matches[0]?.[0] || '';
+  }
+
+  // Migrate once, starting with the open card. Never reimport old entries
+  // after a user has deliberately cleared their shared sticker library.
+  function sharedRules(scope,current,save=false){
+    const saved=readLocal(sharedRulesKey,null);
+    if(saved)return saved;
+    const sources=[[scope.key,current]];
+    for(const key of Object.keys(settingsStorage)){
+      if(!key.startsWith(profileKey) || key===profileKey+scope.key)continue;
+      const rules=readLocal(key,null)?.rules;
+      if(rules)sources.push([key.slice(profileKey.length),rules]);
+    }
+    const plans=readPlans(),oldCount=plans.length;
+    const known=new Set([...builtins,...plans].map(item=>item.text.trim()));
+    const links=new Set(),lines=[];
+    const shared={};
+    for(const [id,rules] of sources){
+      if(!rules)continue;
+      const text=typeof rules.partyPrompt==='string'?rules.partyPrompt.trim():'';
+      if(text){
+        shared.partyPrompt??=text;
+        if(!known.has(text)){
+          const label='旧版 · '+id.replace(/^(character|group):/,'').replace(/\.(png|webp|jpe?g)$/i,'').slice(0,34);
+          let name=label;
+          for(let i=2;plans.some(plan=>plan.name===name);i++)name=label+' '+i;
+          plans.push({name,text});
+          known.add(text);
+        }
+      }
+      if(rules.stickerSize)shared.stickerSize??=rules.stickerSize;
+      if(typeof rules.stickers!=='string' || !rules.stickers.trim())continue;
+      const table=stickerTable(rules.stickers);
+      // Preserve comments and formatting in the primary library.
+      const first=!lines.length;
+      if(first)lines.push(rules.stickers);
+      for(const [name,url] of table){
+        if(!first && !links.has(name))lines.push(name+'--'+url);
+        links.add(name);
+      }
+    }
+    shared.stickers=lines.join('\n');
+    if(scope.ready || save){
+      try{
+        if(plans.length!==oldCount)writeLocal(planKey,plans);
+        writeLocal(sharedRulesKey,shared);
+      }catch(error){
+        // The old per-card copies remain readable if local storage is full.
+        if(save)throw error;
+      }
+    }
+    return shared;
+  }
   function partyContent(rules,stickerBook){
     const names=stickerBook?'':stickerListContent(stickerTable(rules.stickers));
     return (rules.partyPrompt || partyDefault).replace(oldStickerSuffix,'')+(names?'\n'+names:'');
@@ -5102,6 +5173,9 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const id='tavern-chat-bubbles.chat.v1';
     let release,last='',status='',panelSync,refreshPicker,stickerTimer;
     let stickerStatus={key:'',text:''};
+    // A card change closes the settings dialog. Keep pending edits for this
+    // session only, separate from the saved content used by chat and sync.
+    let draft={},rememberDraft;
     function showSync(scope,book,result,error){
       const key=stickerScopeKey(scope,book),current=currentScope();
       if(state.destroyed || key!==stickerScopeKey(current,activeStickerBook(chatProfile(current),current)))return;
@@ -5191,21 +5265,35 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         return b;
       }
       const prompt=el('textarea'),library=el('textarea'),size=el('input');
-      prompt.value=rules.partyPrompt || partyDefault;prompt.rows=12;prompt.setAttribute('aria-label','输出提示词');
-      library.rows=8;library.value=rules.stickers || '';library.placeholder='摸鱼--https://example.com/fish.png';library.setAttribute('aria-label','表情包链接库');
-      size.type='number';size.min=40;size.max=240;size.value=rules.stickerSize || 108;
+      const promptDraft=draft.prompt?.base===(rules.partyPrompt || partyDefault)?draft.prompt:null;
+      const libraryDraft=draft.library?.base===(rules.stickers || '')?draft.library:null;
+      prompt.value=promptDraft?.value ?? (rules.partyPrompt || partyDefault);
+      prompt.rows=12;prompt.setAttribute('aria-label','输出提示词');
+      library.rows=8;library.value=libraryDraft?.value ?? (rules.stickers || '');library.placeholder='摸鱼--https://example.com/fish.png';library.setAttribute('aria-label','表情包链接库');
+      size.type='number';size.min=40;size.max=240;size.value=draft.size?.base===(rules.stickerSize || 108)?draft.size.value:(rules.stickerSize || 108);
       const save=patch=>{
         assertWorldScope(scope);
-        const latest=chatProfile(scope).rules;
-        saveProfile(scope,{rules:{...latest,...patch}});
+        if(Object.hasOwn(patch,'enabled')){
+          saveProfile(scope,{rules:{enabled:patch.enabled}});
+          note.textContent='已保存当前聊天的临时注入设置。';
+        }else{
+          const latest=sharedRules(scope,readLocal(profileKey+scope.key,{})?.rules,true);
+          writeLocal(sharedRulesKey,{...latest,...patch});
+          Object.assign(rules,patch);
+          note.textContent='已保存，所有角色卡和群聊共用。'+
+            (patch.partyPrompt && isWorldMode(chatProfile(scope),scope)?'当前世界书需单独更新。':'');
+        }
         refresh();phoneUi.sync();
-        note.textContent=isWorldMode(chatProfile(scope),scope)?'已保存到本地，请到输出格式更新世界书。':'已保存到当前档案。';
       };
       function promptText(){
         if(!prompt.value.trim())throw Error('请填写输出提示词。');
         return prompt.value.trim();
       }
-      function savePrompt(){save({partyPrompt:promptText()});}
+      function savePrompt(){
+        const partyPrompt=promptText();
+        save({partyPrompt,promptPlan:promptPlanId(partyPrompt,planSelect.value)});
+        listPlans();
+      }
       const enabled=el('input'),label=el('label','rule-toggle');
       enabled.type='checkbox';label.append(enabled,'临时注入');
       enabled.onchange=()=>{try{save({enabled:enabled.checked});}catch(e){note.textContent=e.message;refresh();}};
@@ -5223,19 +5311,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       world.append(push,stop);
       editor.append(button('恢复默认',()=>{prompt.value=partyDefault;note.textContent='默认内容已填入，保存后生效。';}),button('复制',async()=>{await host.navigator.clipboard.writeText(prompt.value);note.textContent='已复制。';}),button('保存提示词',savePrompt,true));
       tools.append(button('图片生成设置',()=>{close();imageGeneration.showSettings(()=>phoneUi.show());}));
-      const planKey='susu_chat_prompt_plans_v1';
       const plans=el('details','susu-prompt-plans'),planTitle=el('summary','','提示词方案');
       const planSelect=el('select'),planName=el('input'),planActions=actions(),planInfo=el('p','susu-config-status');
       planSelect.setAttribute('aria-label','提示词方案');
       planName.type='text';planName.maxLength=48;planName.placeholder='方案名称，例如 日常闲聊';planName.setAttribute('aria-label','方案名称');
-      function readPlans(){
-        const all=readLocal(planKey,[]);
-        return Array.isArray(all)?all.filter(x=>typeof x?.name==='string' && typeof x.text==='string'):[];
-      }
-      const builtins=[
-        {name:'普通聊天 · 私聊与群聊',text:everydayChat},
-        {name:'跑团群聊 · 原默认',text:partyDefault}
-      ];
       function listPlans(selected=''){
         const entries=readPlans();
         const option=el('option','','选择提示词方案');option.value='';
@@ -5246,10 +5325,11 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
           for(const {name} of items){const item=el('option','',name);item.value=prefix+name;group.append(item);}
           planSelect.append(group);
         }
-        const active=builtins.find(item=>item.text===prompt.value);
-        planSelect.value=selected?'saved:'+selected:active?'builtin:'+active.name:'';
-        planName.value=selected;
-        planTitle.textContent='提示词方案 · 普通聊天 / 跑团'+(entries.length?' · 自定义 '+entries.length:'');
+        const preferred=selected?'saved:'+selected:rules.promptPlan;
+        planSelect.value=promptPlanId(prompt.value,preferred,entries);
+        planName.value=planSelect.value.startsWith('saved:')?planSelect.value.slice(6):'';
+        const applied=promptPlanId(rules.partyPrompt || partyDefault,rules.promptPlan,entries);
+        planTitle.textContent='提示词方案 · '+(applied.slice(applied.indexOf(':')+1) || '自定义内容');
         deletePlan.hidden=!planSelect.value.startsWith('saved:');
       }
       planSelect.onchange=()=>{
@@ -5294,12 +5374,32 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         deletePlan
       );
       listPlans();
+      if(promptDraft){
+        if([...planSelect.options].some(option=>option.value===promptDraft.plan)){
+          planSelect.value=promptDraft.plan;
+          planSelect.onchange();
+        }
+        planName.value=promptDraft.name;
+        if(prompt.value.trim()!==promptDraft.base)note.textContent='已恢复未保存的提示词，保存或应用后生效。';
+      }
+      rememberDraft=()=>{
+        const base=rules.partyPrompt || partyDefault;
+        draft={};
+        if(prompt.value.trim()!==base || planSelect.value!==promptPlanId(base,rules.promptPlan) ||
+            planName.value!==(planSelect.value.startsWith('saved:')?planSelect.value.slice(6):'')){
+          draft.prompt={base,value:prompt.value,plan:planSelect.value,name:planName.value};
+        }
+        if(library.value!==(rules.stickers || ''))draft.library={base:rules.stickers || '',value:library.value};
+        if(Number(size.value)!==(rules.stickerSize || 108))draft.size={base:rules.stickerSize || 108,value:size.value};
+      };
       plans.append(planTitle,planSelect,planName,planActions,planInfo);
-      output.append(label,info,world,note,plans,el('h3','','输出提示词'),prompt,editor,tools);
+      output.append(el('p','susu-plan-hint','提示词和方案在本机所有角色卡间共用。临时注入和世界书绑定按卡保存。'),
+        label,info,world,note,plans,el('h3','','输出提示词'),prompt,editor,tools);
       const width=el('label','rule-toggle','图片宽度（40–240 px）');width.append(size);
       const libActions=actions(),count=el('p','susu-config-status');
       const recount=()=>{count.textContent='本地 '+stickerTable(library.value).size+' 个 · 每行填写 名称--图片直链，# 或 // 开头为注释。';};
       library.oninput=recount;recount();
+      if(libraryDraft)count.textContent+=' 已恢复未保存的编辑。';
       const picker=el('div','sticker-picker');
       function renderPicker(){
         picker.replaceChildren();
@@ -5326,7 +5426,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         stickerTable(library.value,true);
         if(!size.value || !size.checkValidity())throw Error('请输入 40–240 之间的整数。');
         save({stickers:library.value,stickerSize:Number(size.value)});
-        note.textContent='已保存到本地。';
+        note.textContent='链接库已保存，所有角色卡和群聊共用。';
       }
       const writeNames=button('保存并写入名录',async()=>{
         saveLibrary();
@@ -5358,7 +5458,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         if(await updateNames(scope))note.textContent='已保存并同步表情包名称。';
         else{renderPicker();note.textContent='本地已保存。世界书同步失败，请查看上方提示后重试。';}
       },true));
-      stickers.append(el('h3','','表情包链接库'),count,library,width,libActions,
+      stickers.append(el('h3','','表情包链接库'),el('p','susu-plan-hint','链接库和图片宽度在本机所有角色卡间共用。世界书只同步到当前绑定的书。'),count,library,width,libActions,
         el('h3','','世界书同步'),syncHint,syncActions,el('p','susu-config-status','本地图片链接不会上传到世界书。点选下方表情可填入聊天输入框。'),picker);
       for(const [name,page] of [['输出格式',output],['表情包',stickers]]){
         const b=button(name,()=>{
@@ -5384,7 +5484,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       mountNavigation({panel,pages:{beauty,modules,roles,layout},title:header.querySelector('[data-susu-title]'),back:header.querySelector('[data-susu-back]')},close,phoneUi,refresh);
       refresh();
     }
-    return {attach,refresh,scheduleNames,detach(panel){panel?.cutObserver?.disconnect();panelSync=null;refreshPicker=null;},start(){
+    return {attach,refresh,scheduleNames,detach(panel){
+      rememberDraft?.();rememberDraft=null;
+      panel?.cutObserver?.disconnect();panelSync=null;refreshPicker=null;
+    },start(){
       watchTavernEvent('CHAT_CHANGED',()=>{refresh(true);scheduleNames();});
       watchTavernEvent('WORLDINFO_UPDATED',scheduleNames);
       watchTavernEvent('APP_READY',()=>scheduleNames());
@@ -7640,7 +7743,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     if(event.key===renderLimitKey || event.key===null)scheduleFrameScan(0);
     if(event.key===fontSwitchKey)phoneUi.sync();
     if(event.key===rendererKey || event.key===null) switchRenderer(readLocal(rendererKey,true)!==false,false);
-    if(event.key===sharedCastKey || event.key===profileKey+currentScope().key){
+    if(event.key===sharedRulesKey)standby.refresh();
+    if(event.key===sharedRulesKey || event.key===sharedCastKey || event.key===profileKey+currentScope().key){
       syncThemes();
       scheduleFrameScan(0);
     }else if(event.key===null)syncThemes();
