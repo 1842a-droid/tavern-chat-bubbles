@@ -1,3 +1,12 @@
+import { cuteSkins } from './studio-cute.js?v=1.17.0';
+import { eastSkins } from './studio-east.js?v=1.17.0';
+import { jewelSkins } from './studio-jewels.js?v=1.17.0';
+import { nightSkins } from './studio-night.js?v=1.17.0';
+import { printSkins } from './studio-print.js?v=1.17.0';
+import { gensokyoSkins } from './studio-gensokyo.js?v=1.17.0';
+import { scarletSkins } from './studio-scarlet.js?v=1.17.0';
+import { moonSkins } from './studio-moon.js?v=1.17.0';
+
 export function startBubbleRenderer() {
   return (() => {
   'use strict';
@@ -224,14 +233,18 @@ export function startBubbleRenderer() {
       fontsEnabled:readLocal(fontSwitchKey,false)===true,
     };
   }
-  const phoneCss=css+profileCss+ornamentCss+studioCss+portraitCss+labelCss+finishCss;
+  const phoneCss=css+profileCss+ornamentCss;
+  const layoutCss=studioCss+portraitCss+labelCss+finishCss;
   function ensurePhoneStyle(document){
-    let style=document.getElementById('tcb-phone-css-v5');
+    let style=document.getElementById('tcb-phone-css-v6');
     if(!style){
       style=document.createElement('style');
-      style.id='tcb-phone-css-v5';
-      style.textContent=phoneCss;
-      document.head.append(style);
+      style.id='tcb-phone-css-v6';
+      const base=document.createElement('style'),art=document.createElement('style');
+      base.textContent=phoneCss;
+      art.id='tcb-skin-art';
+      style.textContent=layoutCss;
+      document.head.append(base,art,style);
     }
     return style;
   }
@@ -263,7 +276,7 @@ export function startBubbleRenderer() {
     group(document,resolve);
     decorateChatRows(document,pass);
     updateChatHeading(document,profile.heading);
-    const artwork=new Map();
+    const artwork=new Map(),skins=new Set();
     for(const row of document.querySelectorAll('.ios-msg')) {
       const appearance=rowPaint.get(row);
       if(!appearance) continue;
@@ -300,7 +313,9 @@ export function startBubbleRenderer() {
       const cssPaint=!decorated && Boolean(paint.bg && !roleHex || paint.border || paint.borderStyle || paint.borderWidth || paint.radius);
       row.classList.toggle('susu-decorated',decorated);
       row.dataset.art=ornament;
+      row.classList.toggle('tcb-illustrated',illustratedIds.has(ornament));
       const skin=studioById.get(ornament);
+      if(skin)skins.add(ornament);
       const colorway=skin && colorwayName(effectiveTheme.colorway);
       if(colorway)artwork.set(ornament+'/'+colorway,paletteArtwork(skin,colorway));
       const presetRadius=skin?.colors[6];
@@ -316,6 +331,12 @@ export function startBubbleRenderer() {
         if(colorway) bubble.dataset.tcbPalette=colorway; else delete bubble.dataset.tcbPalette;
         if(decorated) bubble.dataset.susuOrnament=ornament; else delete bubble.dataset.susuOrnament;
       }
+    }
+    const activeArt=document.getElementById('tcb-skin-art');
+    const selection=[...skins].join(' ');
+    if(activeArt.dataset.selection!==selection){
+      activeArt.textContent=[...skins].map(id=>skinCss.get(id)).join('\n');
+      activeArt.dataset.selection=selection;
     }
     let artStyle=document.getElementById('tcb-palette-art');
     if(artwork.size){
@@ -728,12 +749,6 @@ export function startBubbleRenderer() {
       after:'bottom:2px;left:3px;right:3px;height:3px;background:repeating-linear-gradient(90deg,#fff9 0 4px,transparent 4px 8px)'
     },
     {
-      colors:['jade','竹影小窗','#E4F1E7','#1B534C','#51897C','#D6E3D7','18px 2px'],
-      face:'padding:10px 12px!important;outline:1px solid var(--rim);outline-offset:-4px;background:linear-gradient(140deg,#fff9,transparent 50%,#508d7b29),var(--paper)!important',
-      before:'width:4px;top:1px;bottom:2px;left:-2px;background:repeating-linear-gradient(0deg,#578b71 0 10px,#bad8a5 10px 12px);transform:none',
-      after:'left:0;top:0;width:11px;height:7px;border-radius:100% 0;background:#578b71;box-shadow:-5px 7px #95b78a,0 -5px #8cba89'
-    },
-    {
       colors:['cloudline','睡眠云朵','#F8FCFF','#455779','#9CB5E5','#DCE8FA','44% 47% 43% 38% / 55% 58% 43% 60%'],
       face:'border:0!important;box-shadow:inset 0 -3px 0 #727eb32b,0 2px 6px #7189ab33;filter:drop-shadow(0 1px 1px #537aaf44)',
       before:'width:26px;height:16px;left:21%;top:-5px;z-index:-1;background:var(--paper);border-radius:50%;box-shadow:18px 2px 0 0 var(--paper)',
@@ -746,14 +761,14 @@ export function startBubbleRenderer() {
       after:'width:10px;height:11px;background:repeating-linear-gradient(120deg,var(--rim) 0 2px,transparent 2px 4px);right:1px;bottom:3px'
     }
   ];
-  const collectionCss=styles=>styles.map(({colors:[id,,base,ink,edge,,radius],face,before,after})=>{
+  const skinRules=({colors:[id,,base,ink,edge,,radius],face,before,after})=>{
     const target=':is(.ios-chat[data-bubble-style] .ios-msg .susu-plain.susu-ornament,.studio-tile .studio-sample)[data-susu-ornament="'+id+'"]';
     return [
       target+'{--paper:var(--row-bubble-fill,'+base+');--rim:var(--row-bubble-edge,'+edge+');position:relative;display:inline-block;isolation:isolate;color:var(--studio-ink,'+ink+');background:var(--paper)!important;border:1px solid var(--rim)!important;border-radius:'+radius+';padding:9px 16px!important;box-shadow:none;'+face+';padding-inline:12px!important;box-sizing:border-box;}',
       target+'::before,'+target+'::after{content:""!important;display:block;position:absolute;pointer-events:none;box-sizing:border-box;inset:auto;background:none;border:0;box-shadow:none;transform:none}',
       target+'::before{'+before+'}',target+'::after{'+after+'}'
     ].join('\n');
-  }).join('\n');
+  };
 
   // One style definition drives the picker, the preview and actual messages.
   const studioArt=(w,h,art)=>'url("data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'" viewBox="0 0 '+w+' '+h+'">'+art+'</svg>')+'")';
@@ -767,9 +782,6 @@ export function startBubbleRenderer() {
   const bookFace='font-family:"Songti SC","Noto Serif CJK SC","SimSun",serif!important;';
   const arch='clip-path:polygon(7px 0,calc(100% - 7px) 0,100% 7px,100% calc(100% - 7px),calc(100% - 7px) 100%,7px 100%,0 calc(100% - 7px),0 7px);';
   const illustratedSkins=[
-    artSkin('luna','月相观测站','393654 F7EDF1 C9AFDA EDE8F6','30px 30px 12px 12px',
-      'min-width:74px;padding:18px 15px 7px!important;'+backdrop('radial-gradient(ellipse at top,#8e74b269,transparent 70%),radial-gradient(#faf5ff52 .7px,transparent 1px) 0 0/17px 13px'),
-      'inset:4px 0 auto;height:11px;'+motif(57,11,'<g fill="#fff1cd"><circle cx="28.5" cy="5.5" r="5"/><path d="M16 1a4.5 4.5 0 0 0 0 9zM41 1a4.5 4.5 0 0 1 0 9zM5 2a4 4 0 0 0 0 7q-4-4 0-7M52 2a4 4 0 0 1 0 7q4-4 0-7"/></g>')),
     artSkin('carp','锦鲤游笺','FFF1DB 613C3B BC7860 F3E8DA','16px 16px 5px 5px',
       bookFace+'padding:8px 13px 16px!important;overflow:hidden;',
       band('bottom',32,12,'<path d="M0 6Q8-3 16 6t16 0v6H0Z" fill="#92b5b1"/><path d="M-4 9Q5 2 13 9t16 0 16 0" stroke="#fff1db" fill="none"/>'),
@@ -781,40 +793,15 @@ export function startBubbleRenderer() {
     artSkin('post','远山邮务','EEE9D8 344D4B 79938A E5EBE4','2px',
       'border:2px dotted var(--rim)!important;outline:1px solid var(--rim);outline-offset:-5px;padding:9px 12px 17px!important;',
       band('bottom',112,16,'<circle cx="72" cy="6" r="5" fill="#d28268"/><path fill="#95a79b" d="M0 14 24 2 44 12 59 6 71 12 98 5 112 14v2H0Z"/><path fill="#547771" d="M0 13 7 8 33 14 53 8 78 14 91 10 112 13v3H0Z"/>')),
-    artSkin('glassrose','玫瑰花窗','503846 FFF1D8 C5A078 ECDEDA','50% 50% 6px 6px / 22px 22px 6px 6px',
-      'padding:21px 14px 8px!important;overflow:hidden;min-width:64px;box-shadow:inset 0 0 0 3px #332237,inset 0 0 0 4px var(--rim);',
-      band('top',42,18,'<g stroke="#e7be8c" stroke-width=".9"><path fill="#98485e" d="M0 0h42v14H0z"/><path fill="#719590" d="M0 14 10 0l11 14L32 0l10 14z"/><circle cx="21" cy="8" r="9" fill="#622f50"/><path fill="#eea87b" d="M21 0q5 4 0 8-5-4 0-8m0 8q4-5 8 0-4 5-8 0-4 5-8 0 4-5 8 0m0 8q-5-4 0-8 5 4 0 8"/></g>')),
-    artSkin('jelly','潮汐水母','D6F4F3 245566 78A8BC DFEEF4','32px 32px 14px 14px',
-      'padding-block:9px 12px!important;box-shadow:inset 0 3px 3px #fff9,inset 0 -4px #57bacc52;'+backdrop('linear-gradient(#fff9,transparent 36px)'),
-      band('bottom',30,8,'<path d="M0 3Q7-1 15 3T30 3" stroke="#6eafcb" fill="none"/>'),
-      'right:-6px;bottom:-8px;width:22px;height:24px;'+motif(22,24,'<g stroke="#477f9f" fill="none"><path d="M5 9q6 5 1 9t1 5m4-14q5 4 0 7t1 7m4-14q4 4 1 8t2 5"/><path fill="#c5baf8" d="M1 11C1-3 21-3 21 11q-5 4-10 0-6 4-10 0Z"/></g><path stroke="white" stroke-width="2" d="M5 8q0-4 5-4" fill="none"/>')),
     artSkin('noir','黑金首映','282629 FFE3AB BB965A E9E1D5','3px',
       arch+'padding:12px 15px!important;'+backdrop('linear-gradient(110deg,#fce79925,transparent 40%,#fff1)'),
       'inset:2px 6px;background:radial-gradient(#ffe69f 1.2px,transparent 1.7px) center top/8px 5px repeat-x,radial-gradient(#ffe69f 1.2px,transparent 1.7px) center bottom/8px 5px repeat-x',
       'inset:8px 4px;border-inline:3px double var(--rim)'),
-    artSkin('bamboo','青简书','F4DEAF 503529 906035 EADDC4','2px',
-      bookFace+'padding:10px 17px!important;box-shadow:0 3px 3px #613d2529;'+backdrop('repeating-linear-gradient(90deg,#76451922 0 1px,#fff4 2px,transparent 3px 12px)'),
-      'inset:3px 0;border-block:2px solid #9e6739',
-      'inset:-3px 5px;border-inline:5px double #885331'),
-    artSkin('porcelain','青花瓷','FCFDF7 163A74 315FA0 E0E9F5','25px 25px 16px 16px',
-      bookFace+'padding:15px 17px 9px!important;overflow:hidden;box-shadow:inset 0 -4px #aecce766,0 2px 3px #274a8133;',
-      band('top',24,12,'<path fill="none" stroke="#345e9b" d="M0 6Q6 0 12 6t12 0M0 2h24"/><path fill="#244b8a" d="M12 6Q4 6 5 10q6 0 7-4 8 0 7-5-5-1-7 5M1 5q-4 4 0 6 5-2 0-6"/>'),
-      'bottom:3px;inset-inline:14%;border-bottom:2px solid var(--rim)'),
-    artSkin('inkwash','泼墨留白','F5F3E9 24292A 45433D E5E5DE','0px',
-      bookFace+'border:0!important;padding:9px 12px 14px!important;'+backdrop('linear-gradient(90deg,#69757238,transparent 37%)'),
-      'bottom:0;inset-inline:-3px;height:9px;background:var(--rim);clip-path:polygon(0 42%,21% 10%,94% 35%,68% 48%,100% 68%,23% 81%,5% 100%,13% 62%)',
-      'right:3px;bottom:-5px;width:11px;height:20px;transform:rotate(80deg) scale(.8);'+motif(11,20,'<rect width="11" height="20" rx="1" fill="#b43b29"/><path stroke="#ffddbb" fill="none" d="M2 2h7v6H2ZM3 5h5m-3 5v7m-3-5h7v6H7m-5 0v-4h5"/>')),
-    artSkin('brocade','敦煌织锦','843F32 FFF2C7 E4B257 E7D4BF','4px',
-      bookFace+'padding:13px 16px!important;box-shadow:inset 0 0 0 3px #275e60;'+backdrop('repeating-conic-gradient(from 45deg,#ecc57213 0 25%,transparent 0 50%) 0 0/14px 14px'),
-      'inset:3px 0;background:'+studioArt(22,8,'<path d="M0 4 6 0l6 4-6 4Z" fill="#ecbb6f"/><path d="m12 4 5-4 5 4-5 4Z" fill="#7fb2a2"/><circle cx="6" cy="4" r="2" fill="#bd5238"/>')+' center top repeat-x,'+studioArt(12,5,'<path fill="#f3c375" d="M0 5 6 0l6 5Z"/>')+' center bottom repeat-x'),
 
     artSkin('noren','深夜暖帘','283553 FFF2D3 8799BD D1D9ED','2px 2px 6px 6px',
       'padding:16px 14px 9px!important;box-shadow:inset 0 -3px #ffffff26;'+backdrop('repeating-linear-gradient(90deg,transparent 0 21px,#0a172c39 22px,#fff1 23px)'),
       'top:3px;inset-inline:-4px;height:4px;border-radius:4px;background:#a76b43;box-shadow:0 2px #0003',
       'top:0;left:9px;right:9px;height:10px;background:repeating-linear-gradient(90deg,#5f7599 0 7px,transparent 7px 19px)'),
-    artSkin('seigai','青海波','164666 F6F3DB 52949E D1E4E7','25px 25px 5px 5px',
-      'padding:8px 15px 20px!important;overflow:hidden;',
-      band('bottom',24,18,'<g fill="#22607e" stroke="#add6c9"><path d="M0 12a12 12 0 0 1 24 0M4 12a8 8 0 0 1 16 0M8 12a4 4 0 0 1 8 0M-12 18a12 12 0 0 1 24 0 12 12 0 0 1 24 0M-8 18a8 8 0 0 1 16 0m8 0a8 8 0 0 1 16 0M-4 18a4 4 0 0 1 8 0m16 0a4 4 0 0 1 8 0"/></g>')),
     artSkin('omamori','樱结御守','FFDFE3 743247 C23E5D F3DFE7','3px 17px 17px 3px',
       bookFace+'padding-block:14px 10px!important;outline:1px dashed var(--rim);outline-offset:-4px;box-shadow:0 2px var(--rim);'+backdrop('linear-gradient(#c83e5e25,transparent 24px)'),
       'top:-7px;height:19px;inset-inline:0;'+motif(34,19,'<path stroke="#b23655" fill="#ffefcf" stroke-width="2" d="M17 9C-1-9-4 18 17 9 36-9 38 17 17 9L9 18m8-9 8 9"/><circle cx="17" cy="9" r="3" fill="#f5c756"/>')),
@@ -826,9 +813,6 @@ export function startBubbleRenderer() {
     artSkin('yabane','矢羽袴','FFF2DD 5C2941 973F5B ECDCE1','2px',
       bookFace+'padding-block:9px 16px!important;box-shadow:2px 2px #613347,inset 0 0 0 3px #d8b58855;',
       band('bottom',14,11,'<path fill="#86294d" d="M0 0 7 5l7-5v5l-7 5-7-5Z"/><path d="M0 0h14" stroke="#d4a052" stroke-width="2"/>')),
-    artSkin('kissaten','银座喫茶','FAE6BA 583225 875134 E7DDD0','5px 5px 18px 18px',
-      bookFace+'padding:18px 14px 9px!important;box-shadow:inset 0 -4px #a56d4233;',
-      'inset:-2px -2px auto;height:15px;border-radius:4px 4px 0 0;background:repeating-linear-gradient(90deg,#34645c 0 10px,#f9dc9f 10px 20px);mask:linear-gradient(black 0 0) top/100% 9px no-repeat,radial-gradient(circle at center,black 4.8px,transparent 5px) bottom/10px 10px repeat-x'),
     artSkin('seal','夜行敕令','F8D375 692C21 AE3821 EED9B6','0px',
       bookFace+'padding-block:11px 12px!important;outline:1px solid var(--rim);outline-offset:-4px;'+backdrop('repeating-linear-gradient(87deg,#b3411c0d 0 1px,transparent 1px 7px)'),
       'top:-5px;left:50%;width:42px;height:12px;transform:translateX(-50%);'+motif(42,12,'<path d="M1 6h40M8 2l6 8 7-9 7 9M12 3h18l-9 8Z" fill="#f8d375" stroke="#ad3521" stroke-width="1.6"/>'),
@@ -836,31 +820,12 @@ export function startBubbleRenderer() {
     artSkin('procession','百鬼灯市','301F35 FFD2A2 AA5246 E8D4D3','6px',
       'padding:19px 13px 7px!important;'+backdrop('radial-gradient(ellipse at top,#aa422f88,transparent 65%)'),
       band('top',46,18,'<path d="M0 1q23 6 46 0M12 2v15m21-14v11" stroke="#d59b61" fill="none"/><rect x="6" y="4" width="12" height="11" rx="5" fill="#e34c30"/><rect x="29" y="4" width="8" height="8" rx="4" fill="#f9b450"/><path stroke="#ffe196" d="M8 7h8m-8 5h8m-4-7v8"/>')),
-    artSkin('eye','窥梦','182F32 DEF8DC 619C8A D4DFD9','22px 4px 22px 4px',
-      'padding:13px 13px 9px!important;box-shadow:inset 0 0 0 3px #081e2245,inset 0 0 0 4px #9ec4a629;'+backdrop('radial-gradient(ellipse at 50% 0,#c79c522b,transparent 64%)'),
-      'top:-5px;left:50%;transform:translateX(-50%);width:min(100%,76px);height:16px;'+motif(76,16,'<path d="M1 7Q20 9 28 4Q38-2 48 4Q56 9 75 7Q58 8 48 12Q38 18 28 12Q18 8 1 7Z" fill="#102424" stroke="#bba16b"/><path d="M26 8Q38-2 50 8Q38 18 26 8" fill="#ffe1a0"/><circle cx="38" cy="8" r="5" fill="#ce5331"/><path d="M38 3q4 5 0 10-4-5 0-10"/><circle cx="40" cy="6" r="1" fill="white"/>'),
-      'bottom:3px;inset-inline:25%;height:2px;background:linear-gradient(90deg,transparent,#d5b677,transparent)'),
 
-    artSkin('tiara','加冕礼','522551 FFF0D7 E7B05D E8D5E6','23px',
-      'padding:13px 17px 9px!important;box-shadow:inset 0 0 0 3px #442044,inset 0 0 0 4px #d3a364,0 3px 7px #48244655;'+backdrop('linear-gradient(#ffb5de4a,transparent 54%)'),
-      'top:-6px;left:50%;width:40px;height:19px;transform:translateX(-50%);'+motif(40,19,'<path fill="#e7b05d" stroke="#fff2c8" d="M7 16 2 3l11 6 7-8 7 8 11-6-5 13Z"/><path fill="#ba395e" d="m20 5 4 5-4 5-4-5Z"/><path stroke="#954820" d="M8 15h24"/>')),
-    artSkin('peacock','孔雀殿','0A5056 FFF0C9 D5BC79 D3E1D6','26px 2px',
-      'overflow:hidden;padding:9px 18px 18px!important;'+backdrop('linear-gradient(120deg,#19698255,#0003)'),
-      band('bottom',18,17,'<path d="M9 17C-14-4 32-4 9 17Z" fill="#3eaca3" stroke="#ebd389"/><ellipse cx="9" cy="8" rx="5" ry="5.5" fill="#ecc66e"/><circle cx="9" cy="7" r="3.4" fill="#203f76"/>')),
-    artSkin('ruby','石榴切面','751632 FFF2D2 FFBA91 EDD0CD','0px',
-      arch+'padding:12px 17px!important;'+backdrop('linear-gradient(135deg,#ffd5bd65,transparent 35%,#30041c55 70%,#ffaaaa50)'),
-      'inset:0;background:repeating-conic-gradient(from 15deg,#ffb78366 0 35deg,#370d2455 35deg 75deg,transparent 75deg 90deg) 0 0/22px 18px;clip-path:polygon(0 0,100% 0,100% 100%,0 100%,0 0,8px 6px,8px calc(100% - 6px),calc(100% - 8px) calc(100% - 6px),calc(100% - 8px) 6px,8px 6px)'),
     artSkin('tab','页边标记','F3F5F6 283348 3069DB E3E9F0','0px 7px 7px 0px',
       'border:0!important;box-shadow:inset 4px 0 var(--rim);padding:8px 13px!important'),
     artSkin('drop','一滴墨','22232B FFFFFF 22232B E8E8ED','22px 22px 22px 2px',
       'border:0!important;padding:8px 16px!important;',
       'bottom:0;left:-6px;height:14px;width:12px;background:var(--paper);clip-path:polygon(55% 0,100% 100%,0 100%,39% 69%)'),
-    artSkin('linen','法式亚麻','F7F0E1 604E41 BA9877 EFE6DC','9px',
-      bookFace+'padding:11px 16px!important;outline:1px dashed var(--rim);outline-offset:-4px;'+backdrop('repeating-linear-gradient(90deg,#a78e6212 0 1px,transparent 1px 3px),repeating-linear-gradient(#fff5 0 1px,transparent 1px 3px)')),
-    artSkin('pearl','珍珠项链','F0E4EB 563A52 B08C9B E9E1EB','7px 7px 50% 50% / 7px 7px 18px 18px',
-      bookFace+'padding:8px 14px 17px!important;box-shadow:inset 0 2px 4px #fff,0 3px 5px #77576728;',
-      'inset:auto 8px 5px;height:8px;background:radial-gradient(circle at 40% 35%,white 1px,#fff9ec 2px,#c7998b 3px,transparent 3.6px) center/8px 8px repeat-x',
-      'width:9px;height:12px;bottom:0;left:50%;transform:translateX(-50%);background:radial-gradient(at 35% 30%,white,#a491bb 55%,#67427d);border:1px solid #bd936c;border-radius:70% 70% 80% 80%'),
 
     artSkin('warning','禁止鸽群','FFE700 231F20 231F20 F1E7CD','3px',
       'padding:12px 12px 11px!important;font-weight:700;box-shadow:3px 3px var(--rim);',
@@ -898,7 +863,7 @@ export function startBubbleRenderer() {
 
   // Continuous silhouettes. All coordinates are in CSS pixels. Only the stretches
   // between the curves grow with the message, never the ears, eyes or beak.
-  const cutFrames=new Set(['catnap','panda','custardDog','hen','manta','toast','ghost']);
+  const cutFrames=new Set(['catnap','manta','toast','ghost']);
   const cutFace='min-width:58px;min-height:38px;overflow:visible!important;border:0!important;background:transparent!important;padding-block:9px 14px!important;border-radius:0!important;';
   const cutBase='inset:-14px -7px -6px;z-index:-2;background:var(--paper);clip-path:var(--frame-path);';
   const cutEdge='inset:-14px -7px -6px;z-index:-1;background:var(--frame-ink) center/100% 100% no-repeat;';
@@ -929,15 +894,6 @@ export function startBubbleRenderer() {
     if(kind==='catnap'){
       d='M7 30 Q6 19 10 4 Q12 0 27 15 Q'+c+' 12 '+(w-27)+' 15 Q'+(w-12)+' 0 '+(w-10)+' 4 Q'+(w-6)+' 19 '+(w-7)+' 30 L'+(w-5)+' '+(h-21)+' Q'+(w-2)+' '+(h-5)+' '+(w-25)+' '+(h-5)+' H25 Q2 '+(h-5)+' 5 '+(h-21)+'Z';
       art=pair('M12 19 13 8 22 16Q15 16 12 19','#f49a99')+under(path('M-3 0H3L0 3Z','#984d43')+stroke('M-7 2Q-3 7 0 2Q4 7 7 2',rim))+mirror(stroke('M2 '+(h-19)+'l9 2m-8 5 8-2',rim));
-    }else if(kind==='panda'){
-      d='M8 32 C-5 11 16 -4 28 14 H'+(w-28)+' C'+(w-16)+' -4 '+(w+5)+' 11 '+(w-8)+' 32 L'+(w-6)+' '+(h-24)+' Q'+(w-2)+' '+(h-3)+' '+(w-28)+' '+(h-4)+' H28 Q2 '+(h-3)+' 6 '+(h-24)+'Z';
-      art=pair('M8 32C-5 11 16 -4 28 14Q14 15 8 32','#292839')+under(path('M-4 0Q0 -2 4 0L0 4Z','#373341')+stroke('M-3 5Q0 7 3 5','#333043'))+mirror('<ellipse cx="20" cy="'+(h-9)+'" rx="9" ry="6" fill="#302d3b"/>'+stroke('M18 '+(h-8)+'v2m4-2v2','#fff'));
-    }else if(kind==='custardDog'){
-      d='M10 39 C-8 44 5 15 23 15 Q'+c+' 11 '+(w-23)+' 15 C'+(w-5)+' 15 '+(w+8)+' 44 '+(w-10)+' 39 L'+(w-7)+' '+(h-22)+' Q'+(w-1)+' '+h+' '+(w-26)+' '+(h-5)+' H26 Q1 '+h+' 7 '+(h-22)+'Z';
-      art=pair('M10 39C-8 44 5 15 23 15Q12 22 10 39','#f1bd54')+path('M'+(c-16)+' 15q0-8 13-8l1-4h4v4q13 0 14 8q-16 6-32 0','#78432b')+under(stroke('M-8 1q4 7 8 0 4 7 8 0','#78432b')+'<ellipse rx="3" ry="2" fill="#78432b"/>');
-    }else if(kind==='hen'){
-      d='M8 31 Q-6 19 3 17 Q-1 5 13 11 Q17 4 25 15 H'+(w-29)+' Q'+(w-15)+' 2 '+(w-7)+' 16 L'+(w-1)+' 20 L'+(w-7)+' 24 V'+(h-25)+' Q'+(w-7)+' '+(h-7)+' '+(w-28)+' '+(h-6)+' H27 Q6 '+(h-7)+' 8 '+(h-27)+'Z';
-      art=path('M'+(w-27)+' 13q-2-10 5-6 5-10 8 1 6-3 6 6q-9-8-19-1','#d45544')+path('M'+(w-8)+' 16l7 4-7 4Z','#ff9933')+'<circle cx="'+(w-14)+'" cy="16" r="2" fill="#522e1d"/>'+stroke('M5 15l7 4m-6 1 5 2','#ebad53',2)+under(stroke('M-9 5v4h-4m21-4v4h-4','#db7736',2));
     }else if(kind==='ghost'){
       d='M7 34 Q7 10 30 12 H'+(w-30)+' Q'+(w-7)+' 10 '+(w-7)+' 34 V'+(h-10);
       const step=(w-14)/Math.max(3,Math.round(w/18));
@@ -977,18 +933,10 @@ export function startBubbleRenderer() {
       bookFace+'padding-block:13px 15px!important;outline:2px solid var(--rim);outline-offset:-4px;box-shadow:0 3px #193d36;',
       'inset:0 20% auto;height:7px;background:#245244;border-radius:0 0 5px 5px',
       'inset:auto 4px 4px;height:7px;background:linear-gradient(90deg,#236a4b 0 40%,#eca659 40% 60%,#236a4b 60%);clip-path:polygon(0 20%,85% 20%,85% 0,100% 50%,85% 100%,85% 80%,0 80%)'),
-    artSkin('revue','大正 · 歌剧座','791D33 FFF0CE EAB86F EAD8D7','17px 17px 2px 2px',
-      bookFace+'padding-block:16px 11px!important;overflow:hidden;'+backdrop('linear-gradient(100deg,#3805196b,transparent 20%,transparent 80%,#3805196b),repeating-linear-gradient(90deg,#ffba7f0c 0 3px,transparent 3px 10px)'),
-      band('top',38,14,'<path d="M0 0h38Q19 24 0 0" stroke="#f8c270" fill="#aa2a42"/><path fill="#fadb81" d="M17 10h4l-2 4Z"/>'),
-      'bottom:3px;inset-inline:6px;height:3px;background:radial-gradient(circle,#ffd07e 1px,transparent 2px) center/7px 3px'),
     artSkin('haiku','大正 · 活字诗笺','EEE4D0 4E3340 895464 E3D9CD','0',
       bookFace+'padding-block:13px 12px!important;box-shadow:3px 3px #b59e8a;'+backdrop('repeating-linear-gradient(90deg,#90445915 0 1px,transparent 1px 18px)'),
       'inset:3px;border:1px solid var(--rim);border-top:3px double var(--rim)',
       lip('<path fill="#973641" d="M0 2h30v5H0Z"/><path d="M6 0v9M24 0v9" stroke="#d2ae75"/>',30,9,'bottom',-3)),
-    artSkin('miskatonic','密大图书馆','54372F FDEDCF C89856 E6D8C5','7px 3px 3px 7px',
-      bookFace+'padding-block:13px 12px!important;outline:1px solid var(--rim);outline-offset:-5px;box-shadow:1px 2px #f7e0b2,2px 4px #604432;'+backdrop('linear-gradient(90deg,#2b120d88 3px,#ffce9326 6px,transparent 10px),repeating-linear-gradient(30deg,#fbd5aa08 0 1px,transparent 1px 4px)'),
-      lip('<path fill="#734436" stroke="#e5b768" d="M2 1q8-1 14 3 6-4 14-3v9q-10-1-14 3-4-4-14-3Z"/><path d="M16 4v9" stroke="#ffdc8c"/>',32,14,'top',-4),
-      'right:14%;bottom:-8px;width:10px;height:15px;background:#b6313b;clip-path:polygon(0 0,100% 0,100% 100%,50% 67%,0 100%)'),
     artSkin('wire','电报局 · 急件','F4DCA5 463220 AE8146 E8DDC9','1px',
       'font-family:monospace;padding-block:14px!important;border-style:dashed!important;'+backdrop('repeating-linear-gradient(0deg,#6852160c 0 1px,transparent 1px 4px)'),
       band('top',32,9,'<g fill="#745334"><circle cx="4" cy="5" r="2"/><circle cx="11" cy="5" r="2"/><rect x="17" y="3" width="11" height="4"/></g>'),
@@ -1000,10 +948,6 @@ export function startBubbleRenderer() {
     artSkin('rainCity','雨夜霓虹','201C39 FDE8FF DC6DAF DCD8F2','3px 12px',
       'padding-block:10px 17px!important;box-shadow:-2px 1px #42cbd6,2px -1px #ff55a3;overflow:hidden;'+backdrop('repeating-linear-gradient(115deg,transparent 0 9px,#91c2ff17 9px 10px),linear-gradient(120deg,#31899b36,transparent,#ed51be28)'),
       band('bottom',64,14,'<path fill="#100f29" d="M0 14V7h7V2h7v9h8V5h6v4h8V0h10v6h9v4h9v4Z"/><path stroke="#61f3e4" d="M10 5h2m-2 2h2m26-4h6m-6 2h4"/><path stroke="#ff5594" d="M24 8h3m23 1h3"/>')),
-    artSkin('alchemy','炼金手稿','E9D4AE 532F20 A15739 E4D4C5','14px 2px',
-      bookFace+'padding-block:14px!important;outline:1px dashed var(--rim);outline-offset:-5px;'+backdrop('repeating-radial-gradient(circle at 100% 0,transparent 0 22px,#993c2418 22px 23px)'),
-      lip('<g fill="#edd5a3" stroke="#9b4929"><circle cx="22" cy="10" r="9"/><path d="M22 3 15 14H29Z M22 17 15 6H29Z" fill="none"/></g>',44,20,'top',-8),
-      'left:16%;right:16%;bottom:4px;height:3px;border-block:1px solid var(--rim)'),
     artSkin('blinds','黑色侦探','252527 F5EEE1 B1A698 DFDAD3','0',
       bookFace+'padding-block:11px!important;box-shadow:4px 3px #8c2532;'+backdrop('repeating-linear-gradient(160deg,#f0ede215 0 5px,transparent 5px 14px)'),
       'top:-4px;right:12px;width:27px;height:9px;transform:rotate(7deg);background:#b22a36',
@@ -1019,10 +963,6 @@ export function startBubbleRenderer() {
     cutSkin('manta','飞行小鳐','356795 EFFFFF 233F68 D5ECFA'),
     cutSkin('toast','黄油吐司','FFE6AD 69351D 965426 F9E7CA'),
     cutSkin('ghost','见习幽灵','E4D9F7 452E67 916CC0 E9E3F3'),
-    artSkin('zipper','拉链口袋','3B5684 F3F8FF 233656 DCE2ED','3px 3px 18px 18px',
-      'padding-block:15px 12px!important;outline:1px dashed #b2c9eb;outline-offset:-5px;'+backdrop('repeating-linear-gradient(45deg,#ffffff08 0 1px,transparent 1px 3px)'),
-      band('top',8,9,'<rect width="8" height="9" fill="#223454"/><path stroke="#d2e3ec" stroke-width="3" d="M2 0v5m4-1v5"/>'),
-      'width:9px;height:16px;left:65%;top:0;background:#748298;border:2px solid #d9ecf4;border-radius:2px;transform:rotate(-25deg)'),
     artSkin('ramen','深夜面摊','FFF2D9 752720 D04A39 FBE2D3','4px 4px 22px 22px',
       'padding-block:11px 16px!important;overflow:hidden;box-shadow:0 3px #b13b2d;',
       band('bottom',16,12,'<path d="M0 0h16v12H0Z" fill="#b43e32"/><path d="M0 2h13v7H5V6h4M2 2v10" stroke="#fbe4b6" stroke-width="2" fill="none"/>'),
@@ -1073,16 +1013,10 @@ export function startBubbleRenderer() {
         'box-shadow:inset 0 2px 2px #d7fbff80,0 3px 0 #132b44;'+backdrop('repeating-linear-gradient(112deg,transparent 0 9px,#abebff12 10px,transparent 11px 21px),linear-gradient(140deg,#2d8e9f70,transparent 60%,#51438d55)'),
         band('top',41,9,'<path d="M6 0Q1 8 6 8T6 0M30 0Q27 5 30 5T30 0" fill="#a2e1ff"/><path stroke="#fff" d="M5 4v2m24-4v1"/>'),
         'inset:auto 5px 2px;height:5px;background:radial-gradient(ellipse at center,transparent 0 38%,#92f4fc 42% 49%,transparent 53%) 0 0/27px 5px'),
-      skin('tulip','郁金香圃','FDF1E6 6B2B45 D37883 E5DCC7','17px 17px 7px 7px','padding-block:9px 14px!important;',
-        band('bottom',29,13,'<path d="M7 13V5m0 8L1 8m6 5 6-7m9 7V7" stroke="#59915b" stroke-width="2"/><path d="M3 1l4 2 4-2Q11 12 3 1" fill="#e5466d"/><circle cx="22" cy="5" r="4" fill="#ffc05e"/>')),
-      skin('wisteria','藤花回廊','EFEAFF 42306B 8A76C9 DBE9ED','6px 6px 18px 18px','padding-block:14px 10px!important;box-shadow:inset 0 -5px #ded4ff;',
-        band('top',38,13,'<path d="M0 1q9 6 19 0t19 0" stroke="#658367" stroke-width="2" fill="none"/><path d="M4 3l4 9 4-8m7-2 4 6 3-8" fill="#9176e4"/><path d="M10 3l3 6 4-7m12-1 4 10 3-9" fill="#bc9cff"/>')),
       skin('koiFestival','锦鲤夏祭','174071 FFF5DE F7986D CBE1F1','3px','padding-bottom:16px!important;border-inline:3px solid #e9543e!important;',
         band('bottom',24,12,waves('#64d4dc')),'bottom:-5px;left:0;right:0;height:15px;'+motif(41,15,'<path d="M2 6Q15-2 29 5L40 0 36 8 40 14 28 10Q10 17 2 6" fill="#ff7050"/><circle cx="10" cy="6" r="4" fill="white"/><circle cx="10" cy="6" r="2"/>')),
       skin('celadon','窑变青瓷','BDE3CE 164845 397E74 CFE8E1','17px 4px','box-shadow:inset 0 0 7px #e9fff1,0 3px #29736a;'+backdrop('repeating-conic-gradient(from 16deg at 55% 53%,transparent 0 63deg,#2c66551c 64deg 66deg) 0 0/31px 23px'),
         'inset:3px;border:1px solid #fff9;border-radius:14px 2px'),
-      skin('opera','歌剧院包厢','720F38 FFE4AC E9B973 E6C2BD','22px 22px 4px 4px','padding-block:13px!important;box-shadow:inset 0 0 0 3px #430f2c,inset 0 0 0 4px #de9449;',
-        band('top',32,10,curtain('#ce4254')),'bottom:-4px;inset-inline:6px;height:7px;background:radial-gradient(#f7cf74 2px,transparent 2.6px) 0 0/8px 7px'),
       skin('vault','炼金密匣','10332B FDE8A7 C99655 C3D8CF','2px','border:3px double var(--rim)!important;box-shadow:0 3px #051f20;'+backdrop('repeating-linear-gradient(135deg,#fece7214 0 1px,transparent 1px 6px)'),
         'top:-7px;left:50%;width:13px;height:13px;transform:translateX(-50%) rotate(45deg);background:#47d8ac;border:3px double #ffda90;box-shadow:inset 3px 3px #fefcd0'),
       skin('disco','霓虹舞池','330B62 FFE7FF EA50BE E3CBF8','9px','box-shadow:-3px 2px #01f4f2,3px -2px #ff3889;padding-bottom:16px!important;',
@@ -1099,8 +1033,6 @@ export function startBubbleRenderer() {
         'bottom:5px;height:7px;inset-inline:7px;background:radial-gradient(circle,#fdfaf3 1.5px,#106f68 2px 3px,transparent 3.5px) 0 0/22px 7px,linear-gradient(#16847a,#16847a) center/100% 3px no-repeat'),
       skin('sports','极限竞速','EBFF26 171B27 171B27 D7DECE','1px','box-shadow:4px 4px #171b27;border:2px solid var(--rim)!important;transform:skew(-3deg);',
         'bottom:-2px;right:-4px;width:46%;height:7px;background:repeating-linear-gradient(115deg,#171b27 0 6px,transparent 6px 10px)'),
-      skin('mothWing','月蛾鳞粉','271C42 D6FFEB 9FDBCB D6CEDE','19px 3px 19px 3px','box-shadow:inset 0 0 7px #9277c9;'+backdrop('repeating-radial-gradient(ellipse at 100% 100%,transparent 0 7px,#d1fffa1a 8px 9px)'),
-        'bottom:-6px;inset-inline:0;height:14px;'+motif(40,14,'<path fill="#b7f9dd" stroke="#472566" d="M20 9C-8-14-1 15 12 9Q16 18 20 9 23 18 28 9C42 15 48-14 20 9Z"/>')),
       skin('shellSand','粉贝浅滩','FFF0DA 7C3E35 CE8975 D5EEE8','13px','padding-bottom:14px!important;'+backdrop('linear-gradient(160deg,#ffe3de,transparent 60%)'),
         band('bottom',24,12,waves('#74c3bf')),'bottom:-2px;left:7px;right:7px;height:5px;background:radial-gradient(#fff 2px,transparent 2.5px) 0 0/10px 5px'),
       skin('redSeal','朱砂拓印','AC281F FFF2D1 FFDBAC E9D4BC','3px','border:3px double #fff1be!important;outline:2px solid #ac281f;'+backdrop('radial-gradient(#ffe3a255 .65px,transparent .9px) 0 0/5px 7px'),
@@ -1110,7 +1042,6 @@ export function startBubbleRenderer() {
 
   const newSkins=[
     cutSkin('catnap','猫咪面包房','F7E3D4 67463E BD9185 F2E7E3'),
-    cutSkin('panda','团子熊猫','FFFFFF 302D3B 302D3B D8EBDF'),
     artSkin('record','云端热评','29272F FFF3EC 463D4D E7DDDF','13px',
       'padding-block:9px 16px!important;box-shadow:0 3px 7px #1d122733,inset 0 1px #fff2;'+backdrop('radial-gradient(ellipse at 95% 0,#ef324428,transparent 75%),linear-gradient(125deg,#fff1,transparent 40%)'),
       'inset:0;z-index:-1;border-radius:inherit;background:repeating-radial-gradient(circle at 100% -4px,#ffffff13 0 1px,transparent 1px 4px);mask-image:radial-gradient(circle at 100% 0,#000,transparent 105px)',
@@ -1123,8 +1054,6 @@ export function startBubbleRenderer() {
       bookFace+'padding-block:14px 12px!important;box-shadow:inset 0 0 0 3px #241b2b,inset 0 0 0 4px var(--rim);'+backdrop('linear-gradient(115deg,#fdc37e11,transparent 45%,#ece2ff08)'),
       'inset:-4px 6px auto;height:15px;background:'+studioArt(46,15,'<path fill="#39263b" stroke="#dbb67b" d="M0 6h10L17 1h12l7 5h10v3H34l-9 5h-4l-9-5H0Z"/><path d="M13 7h20M16 5l7 8 7-8M23 2v11" stroke="#dcb373" fill="none"/>')+' center no-repeat,linear-gradient(90deg,transparent,#ffdc96,transparent) center/100% 1px no-repeat',
       'inset:auto 8px 5px;height:4px;background:repeating-linear-gradient(90deg,#d2a861 0 4px,transparent 4px 8px)'),
-    cutSkin('custardDog','贝雷布丁狗','FFF1B5 60371B BD8247 FCE6CC'),
-    cutSkin('hen','咯咯早餐','FFF5D9 733A20 B06A38 F8E1C9'),
     artSkin('grass','草坪糯米团','B8D97B 283725 89AF55 E3EDD3','9px 15px 9px 14px',
       'border:0!important;box-shadow:inset 0 -3px #60893a39;'+backdrop('linear-gradient(155deg,#fff2,transparent)'),
       'right:9px;top:-6px;width:12px;height:10px;border-radius:0 100%;background:#91c254;transform:rotate(20deg);box-shadow:-6px 3px #87ad52',
@@ -1153,9 +1082,6 @@ export function startBubbleRenderer() {
       'padding-block:11px 8px!important;box-shadow:inset 0 -4px #86b1d244,0 2px #bed7e4;'+backdrop('radial-gradient(#fff9 1px,transparent 1px) 0 0/17px 19px'),
       'top:-5px;inset-inline:-2px;height:11px;border-radius:8px 9px 5px 6px;background:radial-gradient(ellipse 12px 7px at 50% 25%,white 96%,transparent) center bottom/22px 10px repeat-x,linear-gradient(white,white) center top/100% 5px no-repeat;filter:drop-shadow(0 1px #87afc9)',
       'bottom:-5px;right:-4px;width:16px;height:16px;'+motif(16,16,'<path d="M8 0v16M1 4l14 8M1 12l14-8" stroke="#629dc3" stroke-width="3"/><path d="M8 0v16M1 4l14 8M1 12l14-8" stroke="#fff" stroke-width="2"/>')),
-    artSkin('mirror','银镜回廊','DEE6ED 303B4C 8796A9 EBE5EE','17px',
-      'border:2px solid var(--rim)!important;padding-block:10px!important;box-shadow:inset 0 0 0 2px #fff,inset 0 0 0 4px #75879566,0 3px 6px #18294133;'+backdrop('linear-gradient(116deg,transparent 20%,#fffc 20% 27%,transparent 27% 31%,#fffa 31% 34%,transparent 34% 64%,#fff6 76%,transparent 88%)'),
-      lip('<path d="M2 8Q13 9 17 2 21 9 32 8L17 12Z" fill="#eef5fe" stroke="#8294aa"/><circle cx="17" cy="7" r="3" fill="#7b9ac2"/>',34,13,'top',-7)),
     artSkin('maple','晚枫山道','FFE6C7 70382C C87142 F0DCCA','14px 4px 15px 4px',
       bookFace+'padding-block:9px 11px!important;box-shadow:inset 0 -3px #de88462d;'+backdrop('linear-gradient(156deg,#ffb95133,transparent 28%,transparent 70%,#d9603133)'),
       'top:-9px;left:-7px;width:23px;height:23px;transform:rotate(-23deg);background:linear-gradient(45deg,#ffaf38,#a52323);clip-path:polygon(50% 0,60% 29%,78% 15%,71% 45%,100% 33%,87% 57%,99% 65%,56% 74%,56% 100%,48% 100%,48% 74%,3% 68%,15% 55%,0 33%,32% 45%,21% 13%,42% 29%)',
@@ -1195,10 +1121,6 @@ export function startBubbleRenderer() {
     artSkin('limechat','青柠短讯','A3ED72 123710 81D65D DCE7D9','6px',
       'padding-block:7px!important;border:0!important;',
       'top:12px;left:-6px;width:8px;height:11px;background:var(--paper);clip-path:polygon(0 50%,100% 0,100% 100%)'),
-    artSkin('quill','法师羊皮卷','FAE3B4 523023 9E6443 E9DECB','3px',
-      bookFace+'padding-block:10px!important;'+backdrop('linear-gradient(90deg,#a5633540,transparent 12px,transparent calc(100% - 12px),#a5633540)'),
-      'inset:-3px -4px auto;height:8px;border:1px solid #865638;border-radius:5px;background:linear-gradient(#ffe5a5,#d19253)',
-      'inset:auto -4px -3px;height:8px;border:1px solid #865638;border-radius:5px;background:linear-gradient(#ffedbc,#c28143)'),
     artSkin('aurora','北境极光','17293E E4FFFF 558DA1 CEDBEA','14px',
       'padding-block:9px!important;box-shadow:0 3px 6px #14273f30;'+backdrop('radial-gradient(#fff4 .7px,transparent 1px) 2px 3px/16px 13px,linear-gradient(112deg,#85ebff12,#956cde50,transparent 46%,#29eb9e33,#52cee526)'),
       'bottom:-1px;height:6px;inset-inline:9px;background:linear-gradient(90deg,#9a79cf,#6adcd8,#7fffe6);clip-path:polygon(0 30%,20% 70%,54% 4%,86% 70%,100% 50%,100% 80%,82% 100%,54% 44%,20% 100%,0 60%)'),
@@ -1208,9 +1130,13 @@ export function startBubbleRenderer() {
       'bottom:2px;left:50%;transform:translateX(-50%);width:34px;height:12px;border-radius:6px;background:radial-gradient(circle at 6px 6px,#382e28 1px,#fff3df 2px 4px,transparent 4px),radial-gradient(circle at 28px 6px,#382e28 1px,#fff3df 2px 4px,transparent 4px),#392f2a')
   ];
 
+  const drawingTools={artSkin,studioArt,motif,lip,band,backdrop};
+  const touhouSeries=[gensokyoSkins,scarletSkins,moonSkins].flatMap(draw=>draw(drawingTools));
   const studioGroups={
-    萌趣:['peachMilk','wasp','kiwi','catnap','panda','custardDog','hen','ghost','manta','toast','grass','pudding','macaron','cloudline','soda','ramen'],
-    东方:['lamp','camellia','station','revue','haiku','kissaten','yabane','cinemaTaisho','seigai','fuji','omamori','noren',
+    '东方Project':touhouSeries.map(skin=>skin.colors[0]),
+    萌趣:['honeyBear','peachBun','snapCroco','starKitten','sprayWhale','peachMilk','wasp','kiwi','catnap','panda','custardDog','hen','ghost','manta','toast','grass','pudding','macaron','cloudline','soda','ramen'],
+    轻绘:['lastSignal','sailClub','cobaltWings','sugarNoir','cherryPop','spectrum','airNote'],
+    东方:['kasumi','lotusLetter','lamp','camellia','station','revue','haiku','kissaten','yabane','cinemaTaisho','seigai','fuji','omamori','noren',
           'wisteria','celadon','koiFestival','redSeal','porcelain','inkwash','bamboo','brocade','carp','jade','eye','procession','seal','fortune'],
     幻想:['quest','arcade','slimeSave','brickSky','vault','disco','consoleRed','console','terminal','racing','panic','bug','meter','battery',
           'miskatonic','sonar','alchemy','noir','tarot','quill','vial','rainCity'],
@@ -1219,32 +1145,38 @@ export function startBubbleRenderer() {
     日常:['sketch','transit','sports','opera','zipper','score','paper','magazine','student','satchel','tape','post','receipt','ticket','airmail','tab','cafe','warning','comic','filmstrip','coffeeLabel',
           'wire','archive','record','feed','limechat']
   };
-  const studioById=new Map([...specialStyles,...illustratedSkins,...newSkins,...editions,...seasonSkins].map(item=>[item.colors[0],item]));
+  const illustratedSeries=[cuteSkins,eastSkins,jewelSkins,nightSkins,printSkins].flatMap(draw=>draw(drawingTools)).concat(touhouSeries);
+  const illustratedIds=new Set(illustratedSeries.map(skin=>skin.colors[0]));
+  const studioById=new Map([...specialStyles,...illustratedSkins,...newSkins,...editions,...seasonSkins,...illustratedSeries].map(item=>[item.colors[0],item]));
   const studioStyles=Object.values(studioGroups).flat().map(id=>studioById.get(id));
   const studioPresets=studioStyles.map(item=>item.colors);
-  const studioCss=collectionCss(studioStyles)+`
+  // Keep full artwork in the gallery only. Each message loads the designs used by its speakers.
+  const skinCss=new Map(studioStyles.map(skin=>[skin.colors[0],skinRules(skin)]));
+  const studioCss=`
 .ios-chat[data-chat-layout] .ios-thread>.ios-msg>.ios-bubble.susu-plain{
-  --susu-text-inset:max(0px,calc(var(--profile-pad-x,12px) - var(--susu-border-x,1px)));
+  --susu-text-inset:max(var(--tcb-art-inset,0px),calc(var(--profile-pad-x,12px) - var(--susu-border-x,1px)));
   padding-inline:var(--susu-text-inset)!important;margin-inline:0!important;text-indent:0;
   text-align:start;
   max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;text-spacing-trim:trim-start
 }
 .ios-chat[data-chat-layout] .ios-thread>.ios-msg.susu-decorated{padding-block:9px 6px}
+.ios-chat[data-chat-layout] .ios-thread>.ios-msg.tcb-illustrated{padding-block:10px 9px;--tcb-art-inset:7px}
+.ios-chat[data-chat-layout] .ios-thread>.ios-msg.tcb-illustrated[data-art=bamboo]{--tcb-art-inset:14px}
 .ios-chat[data-chat-layout] .ios-msg.susu-decorated>.ios-name:not(:empty){margin-bottom:9px}
 .ios-chat[data-chat-layout] .ios-msg.susu-decorated:not([data-art=catnap],[data-art=panda],[data-art=quest],[data-art=custardDog],[data-art=hen],[data-art=manta],[data-art=toast],[data-art=ghost])>.ios-name:not(:empty){margin-bottom:7px}
 .ios-chat[data-chat-layout] .ios-msg.susu-decorated:is([data-art=catnap],[data-art=panda],[data-art=quest],[data-art=custardDog],[data-art=hen],[data-art=manta],[data-art=toast],[data-art=ghost]){padding-top:14px}
 .ios-chat[data-chat-layout] .ios-msg.susu-decorated:is([data-art=catnap],[data-art=panda],[data-art=quest],[data-art=custardDog],[data-art=hen],[data-art=manta],[data-art=toast],[data-art=ghost])>.ios-name:not(:empty){margin-bottom:14px}
 .ios-chat[data-chat-layout] .ios-msg[data-chat-align=right] [data-susu-ornament=limechat]::before{left:auto;right:-6px;transform:scaleX(-1)}
 .ios-chat[data-chat-layout] .ios-msg .susu-plain.susu-long[data-susu-ornament=cinemaTaisho]::after{background-size:100% 3px}
-.ios-chat[data-chat-layout] .ios-msg .susu-plain.susu-long:is([data-susu-ornament=cloudline],[data-susu-ornament=planet],[data-susu-ornament=drop],[data-susu-ornament=aqua],[data-susu-ornament=tiara],[data-susu-ornament=porcelain],[data-susu-ornament=glassrose],[data-susu-ornament=seigai],[data-susu-ornament=luna],[data-susu-ornament=jelly],[data-susu-ornament=apple]){border-radius:16px!important}
+.ios-chat[data-chat-layout] .ios-msg .susu-plain.susu-long:is([data-susu-ornament=cloudline],[data-susu-ornament=planet],[data-susu-ornament=drop],[data-susu-ornament=aqua],[data-susu-ornament=apple]){border-radius:16px!important}
 .ios-chat[data-chat-layout] .ios-msg .susu-plain.susu-long[data-susu-ornament=planet]::before{inset:-3px 8px auto;height:8px;transform:none;clip-path:none;border-radius:50%;border-width:1px 0 0}
 .ios-chat[data-chat-layout] .ios-msg .susu-plain.susu-long[data-susu-ornament=cloudline]::before{left:12%;width:76%;box-shadow:none;border-radius:0;height:9px;top:-5px;mask:radial-gradient(ellipse at 50% 100%,#000 66%,transparent 70%) center/25px 9px repeat-x}
-.ios-chat[data-chat-layout] .ios-msg .susu-plain.susu-long[data-susu-ornament=pearl]{border-radius:7px 7px 17px 17px!important}
 .ios-chat[data-chat-layout] .ios-msg .susu-plain.susu-long[data-susu-ornament=cinemaTaisho]::before{background-size:46px 15px,100% 1px}
 .ios-chat[data-chat-layout] .ios-msg .susu-plain.susu-long[data-susu-ornament=cinemaTaisho]{background:linear-gradient(90deg,#d5ab660e,transparent 24px,transparent calc(100% - 24px),#d5ab660e),var(--paper)!important}
 .ios-chat[data-chat-layout] .ios-msg .susu-plain.susu-long[data-susu-ornament=record]::before{mask-image:radial-gradient(circle at 100% 0,#000,transparent 150px)}
 .ios-chat[data-chat-layout] .ios-msg .susu-plain.susu-long[data-susu-ornament=feed]::after{background-size:58px 15px}
 `;
+  const galleryCss=[...skinCss.values()].join('\n');
   function alignBubbleGeometry(doc){
     const entries=Array.from(doc.querySelectorAll('.ios-thread>.ios-msg>.ios-bubble.susu-plain'),bubble=>{
       const style=doc.defaultView.getComputedStyle(bubble);
@@ -2249,7 +2181,8 @@ export function startBubbleRenderer() {
     if(!artStyles.has(key)){
       const selector='.ios-chat[data-bubble-style] .ios-msg .susu-plain.susu-ornament[data-susu-ornament="'+id+'"]:where([data-tcb-palette="'+name+'"])';
       const css=['face','before','after'].map(part=>{
-        const declarations=(skin[part] || '').split(';').filter(rule=>/#|%23/.test(rule)).join(';');
+        // Repainting the background shorthand also resets size and position.
+        const declarations=(skin[part] || '').split(';').filter(rule=>/#|%23|^background-(?:size|position):/.test(rule)).join(';');
         if(!declarations)return '';
         return selector+(part==='face'?'':'::'+part)+'{'+recolorArt(declarations,name)+'}';
       }).join('\n');
@@ -2421,9 +2354,40 @@ export function startBubbleRenderer() {
     ['record','28px 9px 9px 28px'],['fuji','40px 6px 6px 40px'],['eye','8px 32px 32px 8px']
   ]);
   const previousRadius={catnap:'25px 25px 18px 18px',panda:'30px',cinemaTaisho:'15px 15px 2px 2px',record:'14px 14px 8px 8px',feed:'7px'};
+  const formerStudioRadii={
+    jade:'18px 2px',
+    luna:'30px 30px 12px 12px',
+    glassrose:'50% 50% 6px 6px / 22px 22px 6px 6px',
+    jelly:'32px 32px 14px 14px',
+    bamboo:'2px',
+    porcelain:'25px 25px 16px 16px',
+    inkwash:'0px',
+    brocade:'4px',
+    seigai:'25px 25px 5px 5px',
+    kissaten:'5px 5px 18px 18px',
+    eye:'22px 4px 22px 4px',
+    tiara:'23px',
+    peacock:'26px 2px',
+    ruby:'0px',
+    linen:'9px',
+    pearl:'7px 7px 50% 50% / 7px 7px 18px 18px',
+    revue:'17px 17px 2px 2px',
+    miskatonic:'7px 3px 3px 7px',
+    alchemy:'14px 2px',
+    zipper:'3px 3px 18px 18px',
+    tulip:'17px 17px 7px 7px',
+    wisteria:'6px 6px 18px 18px',
+    opera:'22px 22px 4px 4px',
+    mothWing:'19px 3px 19px 3px',
+    panda:'0px',
+    custardDog:'0px',
+    hen:'0px',
+    mirror:'17px',
+    quill:'3px'
+  };
   function cleanThemePaint(theme) {
     const paint=cleanPaint(theme.paint);
-    if(paint.radius && (paint.radius===oldSideArtRadii.get(theme.ornament) || paint.radius===previousRadius[theme.ornament])) {
+    if(paint.radius && (paint.radius===oldSideArtRadii.get(theme.ornament) || paint.radius===previousRadius[theme.ornament] || paint.radius===formerStudioRadii[theme.ornament])) {
       paint.radius=studioById.get(theme.ornament).colors[6];
     }
     return paint;
@@ -2816,6 +2780,7 @@ export function startBubbleRenderer() {
     if(['post','airmail','student','tape','score','linen','bamboo','inkwash','sketch','receipt','tab'].includes(id))return 'note';
     if(['archive','paper','quill','noir','wire','hotel','miskatonic','tarot','ruby','tiara','alchemy','mirror','vault','opera'].includes(id))return 'song';
     if(['lamp','camellia','station','revue','haiku','kissaten','yabane','cinemaTaisho','seigai','fuji','omamori','noren','wisteria','koiFestival'].includes(id))return 'mincho';
+    if(studioGroups['东方Project'].includes(id))return 'round';
     if(studioGroups.东方.includes(id))return 'pen';
     if(studioGroups.萌趣.includes(id))return 'round';
     if(studioGroups.雅致.includes(id))return 'pen';
@@ -2947,6 +2912,7 @@ export function startBubbleRenderer() {
   const labelCss=`
 .ios-chat .ios-thread>.ios-msg>.ios-name{max-width:calc(100% - 14px);white-space:normal;overflow-wrap:anywhere}
 .ios-chat .ios-thread>.ios-msg.susu-decorated>.ios-name{--id-space:5px}
+.ios-chat .ios-thread>.ios-msg.tcb-illustrated>.ios-name{--id-space:10px}
 .ios-chat .ios-thread>.ios-msg:is([data-art=catnap],[data-art=panda],[data-art=hen],[data-art=custardDog],[data-art=manta],[data-art=ghost],[data-art=toast],[data-art=quest])>.ios-name[data-place=above]{--id-space:11px}
 #tcb-settings-panel .susu-id-editor{margin:9px 0;border:1px solid var(--susu-line);border-radius:12px;padding:9px 12px;min-width:0}
 #tcb-settings-panel .susu-id-editor summary{font-size:13px;font-weight:600;cursor:pointer}
@@ -3878,7 +3844,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const appearanceStatus = element('p','susu-config-status');
     status.role = appearanceStatus.role = 'status';
     const style = element('style');
-    style.textContent = controlCss+studioCss+navigationCss+portraitCss+labelCss+finishCss+photoCss;
+    style.textContent = controlCss+galleryCss+studioCss+navigationCss+portraitCss+labelCss+finishCss+photoCss;
     panel.append(style);
     const scopeTitle = element('div','susu-scope-text','当前档案 · '+openedScope.name);
     roles.append(scopeTitle,status);
@@ -3939,6 +3905,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const previewFrame=element('iframe');
     previewFrame.title='角色气泡实时预览';
     previewFrame.dataset.previewSide='actor';
+    previewFrame.dataset.length='long';
     previewFrame.dataset.previewMode='draft';
     preview.append(previewFrame);
     function rebuildRoleMenus() {
@@ -4259,6 +4226,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         for(const tile of gallery.children) tile.hidden=!!ids && !ids.includes(tile.dataset.themeId);
         filters.scrollLeft+=entry.getBoundingClientRect().left-filters.getBoundingClientRect().left-(filters.clientWidth-entry.offsetWidth)/2;
       });
+      if(label==='东方Project')entry.classList.add('tcb-touhou-tab');
       entry.setAttribute('aria-pressed',String(!ids));
       filters.append(entry);
     }
@@ -4384,7 +4352,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const applyButton=[...themeActions.children].find(b=>b.textContent==='应用当前编辑');
     actionRow.append(applyLabel,applyButton,appearanceStatus);
     themeActions.prepend(loadRole);
-    const lengthToggle=button('长句',()=>{
+    const lengthToggle=button('短句',()=>{
       const long=previewFrame.dataset.length!=='long';
       previewFrame.dataset.length=long?'long':'short';
       lengthToggle.textContent=long?'短句':'长句';
@@ -5025,6 +4993,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
 #tcb-settings-panel .studio-canvas .studio-sample{transform:scale(.84);white-space:nowrap;max-width:none;justify-self:center}
 #tcb-settings-panel .studio-filters.studio-topics{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:3px}
 #tcb-settings-panel .studio-filters.studio-topics:not(.pf-filters) button{flex:1 0 36px;min-width:0;padding:8px 2px;white-space:nowrap}
+#tcb-settings-panel .studio-filters.studio-topics:not(.pf-filters) button.tcb-touhou-tab{flex:1 0 auto;padding-inline:10px}
 #tcb-settings-panel .susu-config .susu-chat-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 8px;color:var(--susu-text);cursor:pointer}
 #tcb-settings-panel .susu-config .susu-chat-toggle input[type=checkbox]{appearance:none;flex:none;width:36px;height:22px;min-height:0;margin:0;padding:3px;border:0;border-radius:12px;background:#858594;cursor:pointer}
 #tcb-settings-panel .susu-config .susu-chat-toggle input:checked{background:var(--susu-accent)}
