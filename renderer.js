@@ -3211,6 +3211,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   })();
 
   const stickerDataTitle='【聊天气泡·数据】表情包链接库';
+  const stickerDataStart='# >>> 聊天气泡自动同步（请在插件内编辑）';
+  const stickerDataEnd='# <<< 聊天气泡自动同步';
+  const stickerDataHelp='# 保持此条目关闭。手填链接请放在自动同步区外，每行填写 名称--图片直链。';
+  const oldStickerHelp='# 保持此条目关闭。每行填写 名称--图片直链，保存世界书后自动更新名录。\n# 这里的表情与插件本地库合并，同名优先使用本地链接。';
   const stickerListTitle='【聊天气泡】表情包名录';
   const stickerListAlt='【聊天气泡】表情包名录（自动）';
   const stickerListMark='<sticker_library>\n# 聊天气泡 自动名录\n';
@@ -3326,6 +3330,20 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     return Object.values(saved.entries).filter(Boolean);
   }
   const ownsStickerList=row=>[stickerListTitle,stickerListAlt].includes(row.comment) && row.content?.startsWith(stickerListMark);
+  function stickerDataContent(content,local){
+    // Replace only our own block. Leave hand-written links and comments intact.
+    const start=content.indexOf(stickerDataStart),end=content.indexOf(stickerDataEnd);
+    // An empty library on a second device must not wipe the first device's URLs.
+    if(!local.size && start>=0 && end>start)return content;
+    const block=[stickerDataStart,...Array.from(local,([name,url])=>name+'--'+url),stickerDataEnd].join('\n');
+    if(start<0 && end<0){
+      const prefix=!content || content===oldStickerHelp?stickerDataHelp:content;
+      return prefix+(prefix.endsWith('\n')?'':'\n')+block;
+    }
+    if(start<0 || end<start || start!==content.lastIndexOf(stickerDataStart) || end!==content.lastIndexOf(stickerDataEnd))
+      throw Error('链接库的自动同步标记不完整或重复，已保留原条目。');
+    return content.slice(0,start)+block+content.slice(end+stickerDataEnd.length);
+  }
   function patchStickerEntries({rows,add,update},rules,mode){
     const list=rows.find(ownsStickerList);
     if(mode==='disable'){
@@ -3333,9 +3351,12 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       return;
     }
     const taken=name=>rows.some(row=>row.comment===name);
-    if(!taken(stickerDataTitle)){
-      add(stickerDataTitle,
-        '# 保持此条目关闭。每行填写 名称--图片直链，保存世界书后自动更新名录。\n# 这里的表情与插件本地库合并，同名优先使用本地链接。',100,false);
+    const data=rows.find(row=>row.comment===stickerDataTitle);
+    // Chat changes and worldbook events must not publish this device's URLs.
+    if(mode==='publish' || mode==='save'){
+      const content=stickerDataContent(data?.content || '',localStickers(rules));
+      if(data)update(data,content,false);
+      else add(stickerDataTitle,content,100,false);
     }
     const content=stickerListContent(combinedStickers(rules,stickerLinks(rows)));
     if(list){
@@ -3350,6 +3371,14 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   }
   function acceptStickerEntries(scope,book,rows,rules,mode){
     const links=stickerLinks(rows),table=combinedStickers(rules,links);
+    if(mode==='publish' || mode==='save'){
+      const data=rows.find(row=>row.comment===stickerDataTitle);
+      const local=localStickers(rules);
+      if(!data?.disable || !data.content?.includes(stickerDataStart) || data.content!==stickerDataContent(data.content,local))
+        throw Error('未能核实世界书链接库更新，请重试。');
+      for(const [name,url] of local)if(links.get(name)!==url)
+        throw Error('世界书中「'+name+'」的链接与本地不一致，请检查同名项。');
+    }
     const list=rows.find(ownsStickerList);
     const active=mode!=='disable' && table.size>0;
     if(active ? list?.content!==stickerListContent(table) || (mode==='publish' && list.disable) : list && !list.disable)
@@ -3372,10 +3401,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       check();
       const book=await currentWorldbook(api,scope,mode==='disable'?previous:'');
       check();
-      if(mode==='sync' && book!==previous)throw Error('绑定的世界书已改变，请点「保存并更新名录」同步到当前绑定的书。');
+      if(mode!=='publish' && book!==previous)throw Error('绑定的世界书已改变，请点「保存并更新表情包」同步到当前绑定的书。');
       const rows=await editWorldEntries(book,check,editor=>patchStickerEntries(editor,profile.rules,mode));
       const result=acceptStickerEntries(scope,book,rows,profile.rules,mode);
-      if(mode!=='sync'){
+      if(mode==='publish' || mode==='disable'){
         const binding=mode==='disable'?'':book;
         saveProfile(scope,bookBinding(scope,ruleSettings(scope),binding,'stickers'));
       }
@@ -5166,7 +5195,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     const table=new Map();
     for(const [i,line] of String(text || '').split(/\r?\n/).entries()){
       if(!line.trim() || /^\s*(?:#|\/\/|<\/?[a-z_]+>\s*$)/i.test(line))continue;
-      const match=line.trim().match(/^([^<>\[\]|｜]{1,60}?)\s*(?:--|[—|｜=：:])\s*(https?:\/\/\S+)$/i);
+      const normalized=line.trim().replace(/(https?)\\?:\\?\/\\?\//i,'$1://');
+      const match=normalized.match(/^([^<>\[\]|｜]{1,60}?)\s*(?:--|[—|｜=：:])\s*(https?:\/\/\S+)$/i);
       const name=cleanStickerName(match?.[1]);
       if(!match || !name || /https?:\/\/|\{\{|\}\}/i.test(name) || !imageAddress(match[2])){
         if(strict)throw Error('第 '+(i+1)+' 行请用「表情名--图片直链」。');
@@ -5276,9 +5306,14 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       fallback.hidden=false;
       if(!src)continue;
       const img=doc.createElement('img');
-      img.alt=name;img.loading='lazy';img.referrerPolicy='no-referrer';img.hidden=true;
+      // A hidden lazy image may never start loading, so onload never reveals it.
+      img.alt=name;img.loading='eager';img.referrerPolicy='no-referrer';img.hidden=true;
       img.onload=()=>{if(img.parentNode===slot){fallback.hidden=true;img.hidden=false;}};
-      img.onerror=()=>img.remove();
+      img.onerror=()=>{
+        if(img.parentNode!==slot)return;
+        delete slot.dataset.boundSrc;
+        img.remove();
+      };
       slot.append(img);img.src=src;
     }
   }
@@ -5292,7 +5327,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     function showSync(scope,book,result,error){
       const key=stickerScopeKey(scope,book),current=currentScope();
       if(state.destroyed || key!==stickerScopeKey(current,activeStickerBook(ruleSettings(current),current)))return;
-      const text=error?'名录未同步 · '+error.message:
+      const text=error?'表情包未同步 · '+error.message:
         '「'+book+'」'+(result.count?'已同步 '+result.count+' 个名称':'无可用表情，名录未启用')+
         (result.extra?' · 世界书链接 '+result.extra+' 个':'')+
         (result.paused?'。名录已手动关闭，请在世界书中开启后供 AI 使用。':'')+
@@ -5301,12 +5336,12 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       if(!error){phoneUi.refreshStickers();refreshPicker?.();}
       refresh();
     }
-    async function updateNames(scope){
+    async function updateNames(scope,mode='sync'){
       const book=activeStickerBook(ruleSettings(scope),scope);
       if(!book)return;
       host.clearTimeout(stickerTimer);
       let result;
-      try{result=await syncStickerBook(scope);}
+      try{result=await syncStickerBook(scope,mode);}
       catch(error){showSync(scope,book,null,error);return false;}
       showSync(scope,book,result);
       return true;
@@ -5510,7 +5545,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         label,info,world,note,plans,el('h3','','输出提示词'),prompt,editor,tools);
       const width=el('label','rule-toggle','图片宽度（40–240 px）');width.append(size);
       const libActions=actions(),count=el('p','susu-config-status');
-      const recount=()=>{count.textContent='本地 '+stickerTable(library.value).size+' 个 · 每行填写 名称--图片直链，# 或 // 开头为注释。';};
+      const recount=()=>{count.textContent='本地 '+stickerTable(library.value).size+' 个 · 每行填写 名称：图片直链 或 名称--图片直链，# 或 // 开头为注释。';};
       library.oninput=recount;recount();
       if(libraryDraft)count.textContent+=' 已恢复未保存的编辑。';
       const picker=el('div','sticker-picker');
@@ -5541,15 +5576,15 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         save({stickers:library.value,stickerSize:Number(size.value)});
         note.textContent='链接库已保存，所有角色卡和群聊共用。';
       }
-      const writeNames=button('保存并写入名录',async()=>{
+      const writeNames=button('保存并写入表情包',async()=>{
         saveLibrary();
         host.clearTimeout(stickerTimer);
         const result=await syncStickerBook(scope,'publish');
         showSync(scope,result.book,result);
-        note.textContent='已同步表情包，聊天规则未改动。'+(result.previous?'原书「'+result.previous+'」中的名录未修改。':'');
+        note.textContent='已同步名称和链接，聊天规则未改动。'+(result.previous?'原书「'+result.previous+'」中的名录未修改。':'');
       },true);
-      const retry=button('重新同步名录',async()=>{
-        if(await updateNames(scope))note.textContent='已按保存的链接库同步。';
+      const retry=button('重新同步表情包',async()=>{
+        if(await updateNames(scope,'save'))note.textContent='已按保存的链接库同步名称和链接。';
       });
       const stopNames=button('停用名录',async()=>{
         host.clearTimeout(stickerTimer);
@@ -5567,12 +5602,12 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       }),button('保存链接库',async()=>{
         saveLibrary();
         if(!activeStickerBook(ruleSettings(scope),scope)){renderPicker();return;}
-        note.textContent='已保存到本地，正在同步名录…';
-        if(await updateNames(scope))note.textContent='已保存并同步表情包名称。';
+        note.textContent='已保存到本地，正在同步名称和链接…';
+        if(await updateNames(scope,'save'))note.textContent='已保存并同步表情包名称和链接。';
         else{renderPicker();note.textContent='本地已保存。世界书同步失败，请查看上方提示后重试。';}
       },true));
       stickers.append(el('h3','','表情包链接库'),el('p','susu-plan-hint','链接库和图片宽度在本机所有角色卡间共用。世界书只同步到当前绑定的书。'),count,library,width,libActions,
-        el('h3','','世界书同步'),syncHint,syncActions,el('p','susu-config-status','本地图片链接不会上传到世界书。点选下方表情可填入聊天输入框。'),picker);
+        el('h3','','世界书同步'),syncHint,syncActions,el('p','susu-config-status','保存时网址写入关闭的链接库条目，AI 只读取名称。手填链接请放在自动同步区外。本地库为空时保留书中链接。'),picker);
       for(const [name,page] of [['输出格式',output],['表情包',stickers]]){
         const b=button(name,()=>{
           if(page===stickers && !picker.childElementCount)renderPicker();
@@ -5587,11 +5622,11 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       panelSync=(status,book,saved,stickerBook)=>{
         info.textContent=status;enabled.checked=!!saved.enabled && !book;enabled.disabled=!!book;
         stop.hidden=!book;push.textContent=book?'更新世界书':'写入世界书';
-        writeNames.textContent=stickerBook?'保存并更新名录':'保存并写入名录';
+        writeNames.textContent=stickerBook?'保存并更新表情包':'保存并写入表情包';
         retry.hidden=stopNames.hidden=!stickerBook;
         const known=stickerBook && stickerStatus.key===stickerScopeKey(scope,stickerBook);
         syncHint.dataset.error=String(!!known && !!stickerStatus.error);
-        syncHint.textContent=known?stickerStatus.text:stickerBook?'保存后自动同步名称到「'+stickerBook+'」。':
+        syncHint.textContent=known?stickerStatus.text:stickerBook?'保存后同步名称和链接到「'+stickerBook+'」。':
           '只同步表情包到当前角色或群聊已绑定的世界书，不写入聊天规则，不改变临时注入开关。';
       };
       mountNavigation({panel,pages:{beauty,modules,roles,layout},title:header.querySelector('[data-susu-title]'),back:header.querySelector('[data-susu-back]')},close,phoneUi,refresh);
