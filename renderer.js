@@ -2578,6 +2578,7 @@ export function startBubbleRenderer() {
 .ios-chat .ios-msg[data-row-shape="true"] .susu-bubble-backdrop{z-index:-2}
 .ios-chat[data-bubble-style] .ios-msg[data-row-shape="false"] .susu-plain.susu-role-flat:not(.susu-ornament){background:var(--row-bubble-fill);border-radius:18px;box-shadow:0 1px 4px #0002}
 .ios-chat .susu-v15-note{margin:.25em 0 0;font-size:.85em;opacity:.75}
+.ios-chat[data-tcb-group] .ios-chat-title{max-width:100%;text-align:center;overflow-wrap:anywhere}
 .ios-chat .susu-sticker [hidden]{display:none!important}
 .ios-chat .susu-sticker{display:inline-grid;max-width:100%;justify-items:center;gap:4px;vertical-align:middle}
 .ios-chat .susu-sticker small{line-height:1.35;opacity:.8;overflow-wrap:anywhere;text-align:center}
@@ -3114,7 +3115,8 @@ export function startBubbleRenderer() {
     const innerCss=`
 html.susu-stream-inner body{padding:0!important;margin:0!important;background:transparent!important;min-height:0!important}
 html.susu-stream-inner .ios-chat{margin:0 auto!important;padding-block:1px!important;background:none!important;border:0!important;box-shadow:none!important}
-html.susu-stream-inner .ios-chat>.ios-color-menu,html.susu-stream-inner .ios-time.susu-same-minute{display:none!important}
+html.susu-stream-inner .ios-chat:not([data-tcb-group])>.ios-color-menu,html.susu-stream-inner .ios-time.susu-same-minute{display:none!important}
+html.susu-stream-inner .ios-chat[data-tcb-group]>.ios-color-menu{margin:10px auto 8px}
 html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!important}
 `;
     const header=rootDocument.createElement('div');
@@ -3167,10 +3169,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       if(!style.isConnected)rootDocument.head.append(style);
       if(header.parentNode!==chat || (list[0].compareDocumentPosition(header) & 4))chat.prepend(header);
       const {name,count}=cleanChatHeading(profile.heading);
-      label(title,(name || (scope.group?scope.name:'线上聊天'))+(count?'（'+count+'）':''));
-      title.title=title.textContent;
+      const roomTitle=(name || (scope.group?scope.name:'线上聊天'))+(count?'（'+count+'）':'');
       label(action,tools?'返回群聊':'楼层操作');
       action.setAttribute('aria-pressed',String(tools));
+      let hasNamedGroups=false;
       if(tools)unjoin();
       else{
         const nextRows=new Set(),nextFrames=new Map();
@@ -3182,7 +3184,9 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
           }
           for(const frame of text.querySelectorAll('iframe[id^="TH-message--"]')){
             const doc=state.frameDocuments.get(frame);
-            if(!doc || state.documents.get(doc)?.kind!=='phone' || !doc.querySelector('.ios-chat .ios-thread'))continue;
+            if(!doc || state.documents.get(doc)?.kind!=='phone')continue;
+            const thread=doc.querySelector('.ios-chat .ios-thread');
+            if(!thread)continue;
             if(!doc.getElementById('susu-stream-css')){
               const css=doc.createElement('style');css.id='susu-stream-css';css.textContent=innerCss;doc.head.append(css);
             }
@@ -3190,11 +3194,14 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
             frame.classList.add('susu-stream-frame');
             nextFrames.set(frame,doc);
             nextRows.add(row);
+            const named=thread.closest('[data-tcb-group]');
+            if(named){hasNamedGroups=true;lastTime='';}
             for(const stamp of doc.querySelectorAll('.ios-thread>.ios-time')){
               const time=stamp.textContent.trim();
               stamp.classList.toggle('susu-same-minute',!!time && time===lastTime);
               lastTime=time;
             }
+            if(named)lastTime='';
           }
           if(!nextRows.has(row))lastTime='';
         }
@@ -3204,6 +3211,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         rows=nextRows;frames=nextFrames;
         chat.classList.add('susu-stream');
       }
+      label(title,hasNamedGroups?'聊天记录':roomTitle);
+      if(title.title!==title.textContent)title.title=title.textContent;
       if(pinned && wasJoined===tools)pinBottom(chat);
     }
     action.onclick=()=>{tools=!tools;sync();};
@@ -3413,14 +3422,22 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   }
 
   const legacyTypes = 'text|voice|transfer|redpacket|image|sticker|call|location|file|system|typing';
-  const legacyPattern = '\\[('+legacyTypes+')[|｜]([^\\[\\]\\r\\n]*[|｜][^\\[\\]\\r\\n]*)\\]';
+  const legacyPattern = '\\[('+legacyTypes+')[|｜]([^\\[\\]|｜\\r\\n]*[|｜][^\\[\\]\\r\\n]*)\\]';
+  const groupHeader=/\[group[|｜]([^\[\]|｜\r\n]*)(?:[|｜]([^\[\]|｜\r\n]*))?\]/i;
+  const groupStart=new RegExp('^'+groupHeader.source,'i');
+  // Only wrap consecutive message records. An incomplete group cannot consume prose or another card.
+  const completeCards=new RegExp(/【(手机|社媒|生活|游戏)(?:[|｜][^】\n]*)?】[\s\S]*?【\/\1】/.source+
+    '|'+groupHeader.source+'(?:\\s*'+legacyPattern+')+\\s*\\[/group\\]','gi');
   const legacyClock = /^(?:\d{1,2}[:：]\d\d(?::\d\d)?(?:\s?[ap]\.?m\.?)?|\d{4}[.\/-]\d{1,2}[.\/-]\d{1,2}.*)$/i;
   function parseLegacyChat(source,pass) {
     const {scope,profile,resolve}=pass;
     const records=[...source.matchAll(new RegExp(legacyPattern,'gi'))].map(([,kind,record])=>[kind.toLowerCase(),splitFields(record)]);
-    const heading=profile.heading.name;
+    const header=source.match(groupStart);
+    const group=header && cleanChatHeading({name:header[1],count:header[2]?.trim().replace(/人$/,'')});
+    const heading=group?.name || profile.heading.name;
     const stickers=records.some(([type])=>type==='sticker')?(pass.stickers??=visibleStickers(scope,profile)):null;
-    const document=rootDocument, phone=makeElement(document,'phone',{title:'线上聊天',syntax:'legacy'});
+    const title=group?.name ? group.name+(group.count?'（'+group.count+'）':'') : '线上聊天';
+    const document=rootDocument, phone=makeElement(document,'phone',{title,syntax:'legacy','data-tcb-group':group?.name});
     let lastTime='';
     for(const [type,[sender='',...parts]] of records) {
       const actor=resolve(sender || scope.char);
@@ -3461,7 +3478,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     return phone;
   }
   function updateChatHeading(document,{name,count}) {
-    const caption=document.querySelector('.ios-chat[data-susu-legacy] .ios-chat-title b');
+    const caption=document.querySelector('.ios-chat[data-susu-legacy]:not([data-tcb-group]) .ios-chat-title b');
     if(!caption) return;
     caption.dataset.susuOriginalTitle ??= caption.textContent.trim();
     if(!caption.dataset.susuOriginalTitle) return;
@@ -3470,8 +3487,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   }
   function findChatBlocks(text) {
     const blocks=[];
-    const complete=/【(手机|社媒|生活|游戏)(?:[|｜][^】\n]*)?】[\s\S]*?【\/\1】/g;
-    for(const match of text.matchAll(complete)) if(!/^【生活[|｜]weather/i.test(match[0])) blocks.push({start:match.index,end:match.index+match[0].length,source:match[0]});
+    for(const match of text.matchAll(completeCards)) if(!/^【生活[|｜]weather/i.test(match[0])) blocks.push({start:match.index,end:match.index+match[0].length,source:match[0]});
     // Both match streams arrive in document order. Walk the enclosing cards
     // once and slice each group only after its final message is known.
     const completeCount=blocks.length;
@@ -4184,7 +4200,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         groupName.value=next.name; memberCount.value=next.count ?? '';
         phone.sync(); joinedChat.sync(); setStatus(layoutStatus,'已保存群聊标题。');
       })));
-      headingBox.replaceChildren(headingBox.firstElementChild,headerFields,headerActions);
+      headingBox.replaceChildren(headingBox.firstElementChild,element('p','susu-config-status','AI 给出的群名和人数只用于对应的群聊。没有群名时使用下方设置。'),headerFields,headerActions);
       const section=element('div','susu-config-grid');
       const mode=select(layouts,layout.mode);
       const avatars=select({group:'每组显示',each:'每条显示',off:'隐藏'},layout.avatars);
@@ -5130,58 +5146,36 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
 `;
 
   const STANDBY_CSS = "#tcb-settings-panel{\n  --susu-bg:#f6f7f7;--susu-surface:#fff;--susu-text:#18212b;--susu-muted:#7c8692;\n  --susu-line:#e0e5ea;--susu-accent:#293e55;--susu-on-accent:#fff;--susu-soft:#e9eef3;\n  width:min(560px,94vw);max-height:90dvh;padding:0;border:1px solid var(--susu-line);\n  border-radius:20px;background:var(--susu-bg);color:var(--susu-text);color-scheme:light;\n  font-family:Inter,\"Microsoft YaHei\",system-ui,sans-serif;box-shadow:0 22px 80px #0003;\n}\n#tcb-settings-panel [hidden]{display:none!important}\n#tcb-settings-panel::backdrop{background:#0c17264d;backdrop-filter:blur(3px)}\n#tcb-settings-panel h2,#tcb-settings-panel h3{color:var(--susu-text)}\n#tcb-settings-panel h3{font-size:14px;font-weight:600;margin:22px 0 10px}\n#tcb-settings-panel .susu-shell-head{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;margin:0;padding:22px 22px 24px;background:var(--susu-bg);backdrop-filter:blur(18px)}\n#tcb-settings-panel .susu-home-page,#tcb-settings-panel .susu-beauty-page,#tcb-settings-panel .susu-modules-page{padding:0 22px 22px}\n#tcb-settings-panel .susu-shell-head>div{flex:1}\n#tcb-settings-panel .susu-shell-head h2{font-size:23px;font-weight:650;letter-spacing:.03em;line-height:1.4}\n#tcb-settings-panel .susu-shell-head small{font-size:9px;letter-spacing:.20em;color:var(--susu-muted)}\n#tcb-settings-panel .susu-shell-head>button{padding:0;width:32px;height:32px;border:0;background:transparent;color:var(--susu-muted);font-size:25px;line-height:1}\n#tcb-settings-panel .susu-home-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}\n#tcb-settings-panel .susu-home-nav>button{position:relative;display:flex;align-items:center;justify-content:center;min-height:64px;padding:17px;border:1px solid var(--susu-line);border-radius:14px;background:var(--susu-surface);color:var(--susu-text);text-align:center}\n#tcb-settings-panel .susu-home-nav strong{display:block;margin:0;font-size:14px;font-weight:600}\n#tcb-settings-panel .susu-home-nav small{font-size:11px;color:var(--susu-muted)}\n#tcb-settings-panel .susu-home-nav>button:hover{border-color:var(--susu-accent);background:var(--susu-soft)}\n#tcb-settings-panel button[aria-pressed=true]{border-color:var(--susu-accent);outline:1px solid var(--susu-accent);outline-offset:1px}\n#tcb-settings-panel button:focus-visible,#tcb-settings-panel input:focus-visible,#tcb-settings-panel textarea:focus-visible{outline:2px solid var(--susu-accent);outline-offset:3px}\n#tcb-settings-panel .susu-module-scope{margin-bottom:14px;color:var(--susu-muted);font-size:12px;overflow-wrap:anywhere}\n#tcb-settings-panel .susu-injection-master{display:flex;align-items:center;justify-content:space-between;padding:15px;border:1px solid var(--susu-line);border-radius:11px;background:var(--susu-surface);color:var(--susu-text);font-size:14px;font-weight:600}\n#tcb-settings-panel .susu-module-hint{margin:9px 0 16px;color:var(--susu-muted);font-size:11px;line-height:1.7}\n#tcb-settings-panel .susu-module-selection{display:flex;justify-content:flex-end;gap:8px}\n#tcb-settings-panel .susu-module-selection button{padding:4px 10px}\n#tcb-settings-panel .susu-modules-page button{border:1px solid var(--susu-line);border-radius:8px;background:var(--susu-surface);color:var(--susu-text);font-size:12px}\n#tcb-settings-panel .susu-module-items{display:grid;grid-template-columns:1fr 1fr;gap:8px}\n#tcb-settings-panel .susu-prompt-heading{display:flex;align-items:center;justify-content:space-between}\n#tcb-settings-panel .susu-prompt-heading>span{color:var(--susu-muted);font-size:11px}\n#tcb-settings-panel .susu-prompt-output textarea{box-sizing:border-box;width:100%;height:260px;resize:vertical;padding:12px;border:1px solid var(--susu-line);border-radius:10px;background:var(--susu-surface);color:var(--susu-text);font:16px/1.8 \"Microsoft YaHei\",monospace;white-space:pre-wrap;overflow-wrap:anywhere}\n#tcb-settings-panel .susu-prompt-actions{display:flex;gap:8px}\n#tcb-settings-panel .susu-prompt-actions button{flex:1;min-height:37px}\n#tcb-settings-panel .susu-prompt-actions button:disabled{opacity:.4;cursor:default}\n#tcb-settings-panel .susu-injection-status{margin:12px 0 0;color:var(--susu-muted);font-size:11px}\n#tcb-settings-panel .susu-common-editor{margin:12px 0 18px;padding:12px;border:1px solid var(--susu-line);border-radius:10px;background:var(--susu-surface)}\n#tcb-settings-panel .susu-common-editor>summary{color:var(--susu-text);font-size:14px}\n#tcb-settings-panel .susu-common-editor textarea{box-sizing:border-box;display:block;width:100%;height:280px;margin:10px 0;padding:10px;border:1px solid var(--susu-line);border-radius:7px;background:var(--susu-bg);color:var(--susu-text);font:16px/1.8 \"Microsoft YaHei\",monospace;resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere}\n#tcb-settings-panel .susu-beauty-page>h2{font-size:16px;margin-top:6px}\n#tcb-settings-panel .susu-beauty-page button:not([data-color]){border-color:var(--susu-line);background:var(--susu-surface);color:var(--susu-text)}\n#tcb-settings-panel .susu-beauty-page .susu-done{background:var(--susu-accent)!important;color:var(--susu-on-accent)!important;border-color:var(--susu-accent)!important}\n#tcb-settings-panel .susu-beauty-page .susu-preview{border-color:var(--susu-line);background:var(--susu-soft)}\n#tcb-settings-panel .susu-beauty-page details>summary{color:var(--susu-muted)}\n#tcb-settings-panel .susu-beauty-page input[type=text]{background:var(--susu-surface);border-color:var(--susu-line);color:var(--susu-text)}\n#tcb-settings-panel .susu-beauty-page p{color:var(--susu-muted)}\n#tcb-settings-panel .susu-beauty-page .susu-mini{background:var(--susu-soft)}\n#tcb-settings-panel .susu-module-card{position:relative;min-width:0;margin:0;border:1px solid var(--susu-line);border-radius:9px;background:var(--susu-surface)}\n#tcb-settings-panel .susu-module-card>summary{display:block;min-height:44px;padding:12px 49px 12px 11px;list-style:none;font-size:14px;color:var(--susu-text);cursor:pointer;overflow-wrap:anywhere}\n#tcb-settings-panel .susu-module-card>summary::-webkit-details-marker{display:none}\n#tcb-settings-panel .susu-module-card[open]{grid-column:1/-1}\n#tcb-settings-panel .susu-module-card[open]>summary{border-bottom:1px solid var(--susu-line)}\n#tcb-settings-panel .susu-module-editor-body{padding:0 10px 12px}\n#tcb-settings-panel .susu-fragment-editor{padding:9px;border:1px solid var(--susu-line);border-radius:7px;background:var(--susu-bg)}\n#tcb-settings-panel .susu-fragment-editor>summary{font-size:14px;color:var(--susu-text)}\n#tcb-settings-panel .susu-fragment-editor textarea{box-sizing:border-box;display:block;width:100%;min-height:230px;resize:vertical;margin:10px 0;padding:10px;border:1px solid var(--susu-line);border-radius:6px;background:var(--susu-surface);color:var(--susu-text);font:16px/1.8 \"Microsoft YaHei\",monospace;white-space:pre-wrap;overflow-wrap:anywhere}\n@media(max-width:600px){\n  #tcb-settings-panel .susu-prompt-output textarea,\n  #tcb-settings-panel .susu-common-editor textarea,\n  #tcb-settings-panel .susu-fragment-editor textarea{font-size:14px}\n}\n@media(max-width:380px){\n  #tcb-settings-panel .susu-shell-head{padding:17px 17px 18px}\n  #tcb-settings-panel .susu-home-page,#tcb-settings-panel .susu-beauty-page,#tcb-settings-panel .susu-modules-page{padding:0 17px 17px}\n  #tcb-settings-panel .susu-home-nav{gap:9px}\n  #tcb-settings-panel .susu-home-nav>button{min-height:60px;padding:16px 12px}\n  #tcb-settings-panel .susu-home-nav small{font-size:10px}\n}\n";
-  const everydayChat=`<everyday_chat_format>
-像在手机上聊天一样，接住用户刚发的内容，沿用当前角色的身份、关系和说话习惯。只输出此刻真正发出的消息。不要替用户说话、做决定或虚构用户的回复。
-
-【判断会话】
-根据已有对话和明确设定判断。只有用户和一个对话对象时按私聊处理。已有多人群聊时延续群聊。不确定就按私聊，不因提到第三个人就让对方加入聊天。
-私聊时只有对方发言，通常 1–3 条。先直接回应，可以顺手补一句有个性的小细节。一句话能回完就停。
-群聊时从已有成员中挑真正想接话的人，通常 1–3 人共 2–5 条。被点名的人优先，可以有人接梗、追问或提出不同意见，其他人可以潜水。如果当前只允许扮演指定成员，就只发这个人的消息。
-
-【聊天节奏】
-用自然的中文即时聊天口吻。每个人保留自己的用词和标点。短消息通常 5–30 字，一条只说一个意思。需要解释时可稍长。避免旁白、舞台动作、内心独白、例行总结和每次都反问。聊到需要用户决定的地方就停。
-
-【格式】
-每条气泡单独一行，普通消息写 [text|发送方|内容]。发送方用当前会话已有的名字或昵称。第三列直接写内容，不加接收人、群名、人数或空列。
-按需使用 [sticker|发送方|表情名]、[image|发送方|图片描述]、[voice|发送方|语音转写|时长]。表情优先选已有名录，没合适的就用文字。
-只有时间明确时才在末尾加一列 HH:MM。字段中不用方括号、竖线或换行。气泡外不加标题、代码围栏和说明。
-
-【私聊示例】
-[text|阿遥|你上次说的那家店，我刚好路过]
-[text|阿遥|最后一个栗子泡芙被我买到了哈哈]
-
-【群聊示例】
-[text|小满|谁把野餐地点发一下，我又翻不到了]
-[text|阿遥|群公告第二行]
-[text|小满|看见了，我刚一直在翻相册……]
-示例只演示格式，不沿用示例的人名、内容或场景。
+  const messageFormat='每条消息单独一行，写 [text|发送方|内容]。可用 [sticker|发送方|表情名]、[image|发送方|图片描述]、[voice|发送方|语音转写|秒数]。字段内不用方括号、竖线或换行。';
+  const groupFormat='群聊以 [group|群名|人数] 开始，以 [/group] 结束，各占一行。沿用已有群名，人数不明用 [group|群名]。不同群分开写，消息里不重复群名。';
+  const ordinaryGroup=`<everyday_chat_format>
+像平时在群里聊天一样，接着刚才的话题聊。只让有话想说的群成员接话，保留各自的昵称和语气。可以接梗、追问或意见不同，不必轮流发言。不要替用户回复。
+只输出群消息，不写动作、旁白或总结。
+${messageFormat}
+${groupFormat}
+示例仅演示格式，请换成当前群名、成员和话题。
+[group|周末去哪儿|6]
+[text|小满|明天还去看日出吗]
+[text|阿遥|去，我闹钟都设了三个]
+[/group]
 </everyday_chat_format>`;
-  const partyDefault = [
-    '<party_chat_format>',
-    '【格式】',
-    '[类型|发送方|内容]，需要附加信息时写成 [类型|发送方|内容|附加|时间]。',
-    '第三列永远直接写内容。没有接收方这一列。不要写群名、群人数、频道名、接收人或箭头，也不要给它们留空列。',
-    '回复中可见的群聊、RP、旁白、线索描述、检定提示、裁定和交接全部写成气泡。按实际顺序顶格独立成行，可在气泡之间留空行。气泡外只允许插件实际要求的结构化标签，例如有数值变化时按工具规则填写 <coc6_update>。不要添加标题、代码围栏、正文段落、例行总结或复盘。',
-    '附加、时间可省略。只有时间时写在第四列，格式 HH:MM。普通 text 消息不填附加。字段内不要用方括号、竖线或换行，引用资料时用「」、顿号等标点。',
-    '',
-    '【发送方】',
-    '- 场外是已建立的 PL 群昵称。KP 主持、描述公共场景或作规则裁定时，用既定 KP 名字。没有主持昵称就写 KP。',
-    '- 扮演 PC 或 NPC 时，直接写该角色的实际姓名。KP 代演 PC 也只写该 PC 的真名，KP 发言用 KP 自己的名字。不拼接两个身份，不加「·RP」「（KP）」或 HO 编号。',
-    '- 不输出真实 PL 的场外发言，也不代替真实 PL 点击、宣告、选择、投骰或回答。',
-    '',
-    '【长度】',
-    '场外每条通常 5–25 字，RP 或 KP 旁白每条通常 15–40 字，单条尽量不超过 48 字。总字数在300-500字上下。真实 PL 明确索要原文或细则时可按语义分段，随后仍交还行动权。',
-    '',
-    '【类型】',
-    'text：普通文本。voice：听觉转写，附加填时长。transfer：金额，附加填备注。redpacket：祝福语，附加填状态。image：一句图片描述，附加可填取图关键词。sticker：贴纸名或表情。file：文件名，附加填大小或说明。call：通话结果。location：地点名。system：系统事件。typing：内容为空，只有故事中确实需要表现正在输入时才用。',
-    '',
-    '【格式示例，名字换成团内已有设定】',
-    '[text|奶盖|这张表我能翻过来看么]',
-    '[text|森川理人|森川把纸转了半圈。「背面这里，好像压过字。」]',
-    '[text|舟舟|过侦查。]',
-    '示例里的舟舟是 KP，森川理人是角色。最后一句交到玩家手上后，本轮直接结束。',
-    '</party_chat_format>'
-  ].join('\n');
+  const proseChat=`<story_chat_format>
+照常写正文，只在情节需要时插入手机聊天。聊天前后可以继续叙事，正文留在消息标签外。不要替用户发言。
+${messageFormat}
+${groupFormat}
+私聊直接写消息。每个群只聊各自知道的事。切换群聊或回到正文时，先结束当前群聊。
+</story_chat_format>`;
+  const privateChat=`<private_chat_format>
+用对方平时的语气接着聊。只写对方实际发出的私信，不加群名、动作或旁白，不替用户回复。
+${messageFormat}
+</private_chat_format>`;
+  const partyChat=`<party_chat_format>
+按团内对话顺序写气泡。场外用 PL 昵称，主持、场景描述和裁定用 KP 昵称，扮演 PC 或 NPC 时用角色名。不要替真实玩家发言、做决定或投骰，需要玩家行动时停下。
+${messageFormat}
+需要区分群聊时才加群名。${groupFormat}
+旁白和检定提示也写进气泡。按其他规则要求的结构化数据（如 <coc6_update>）放在聊天外。
+</party_chat_format>`;
+  const defaultPrompt=ordinaryGroup;
 
   const cleanStickerName=text=>String(text || '').trim().replace(/^["'「『“]+|["'」』”]+$/g,'').trim();
   function lookupSticker(text,table){
@@ -5207,8 +5201,10 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     return table;
   }
   const builtins=[
-    {name:'普通聊天 · 私聊与群聊',text:everydayChat},
-    {name:'跑团群聊 · 原默认',text:partyDefault},
+    {name:'普通群聊',text:ordinaryGroup,hint:'日常多人聊天，只输出群消息。'},
+    {name:'正文穿插聊天',text:proseChat,hint:'保留正文，可穿插多个群聊和私聊。'},
+    {name:'普通私聊',text:privateChat,hint:'只输出对方的私信。'},
+    {name:'跑团群聊',text:partyChat,hint:'按团内昵称和角色名区分发言。'},
   ];
   function readPlans(){
     const all=readLocal(planKey,[]);
@@ -5273,7 +5269,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
   }
   function partyContent(rules,stickerBook){
     const names=stickerBook?'':stickerListContent(localStickers(rules));
-    return (rules.partyPrompt || partyDefault).replace(oldStickerSuffix,'')+(names?'\n'+names:'');
+    return (rules.partyPrompt || defaultPrompt).replace(oldStickerSuffix,'')+(names?'\n'+names:'');
   }
   async function readStickerBooks(scope){
     const api=worldApi();
@@ -5413,9 +5409,9 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         return b;
       }
       const prompt=el('textarea'),library=el('textarea'),size=el('input');
-      const promptDraft=draft.prompt?.base===(rules.partyPrompt || partyDefault)?draft.prompt:null;
+      const promptDraft=draft.prompt?.base===(rules.partyPrompt || defaultPrompt)?draft.prompt:null;
       const libraryDraft=draft.library?.base===(rules.stickers || '')?draft.library:null;
-      prompt.value=promptDraft?.value ?? (rules.partyPrompt || partyDefault);
+      prompt.value=promptDraft?.value ?? (rules.partyPrompt || defaultPrompt);
       prompt.rows=12;prompt.setAttribute('aria-label','输出提示词');
       library.rows=8;library.value=libraryDraft?.value ?? (rules.stickers || '');library.placeholder='摸鱼--https://example.com/fish.png';library.setAttribute('aria-label','表情包链接库');
       size.type='number';size.min=40;size.max=240;size.value=draft.size?.base===(rules.stickerSize || 108)?draft.size.value:(rules.stickerSize || 108);
@@ -5447,7 +5443,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       enabled.type='checkbox';label.append(enabled,'临时注入');
       enabled.onchange=()=>{try{save({enabled:enabled.checked});}catch(e){note.textContent=e.message;refresh();}};
       async function publishRules(){
-        const result=await applyWorldbook(scope,ruleSettings(scope).rules.partyPrompt || partyDefault);
+        const result=await applyWorldbook(scope,ruleSettings(scope).rules.partyPrompt || defaultPrompt);
         note.textContent='已更新「'+result.book+'」的输出规则。'+(result.previous?'原书「'+result.previous+'」未修改。如仍绑定，请停用其中的旧规则以免重复。':'');
       }
       const push=button('写入世界书',async()=>{savePrompt();await publishRules();},true);
@@ -5457,7 +5453,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       });
       const world=actions(),editor=actions(),tools=actions();
       world.append(push,stop);
-      editor.append(button('恢复默认',()=>{prompt.value=partyDefault;note.textContent='默认内容已填入，保存后生效。';}),button('复制',async()=>{await host.navigator.clipboard.writeText(prompt.value);note.textContent='已复制。';}),button('保存提示词',savePrompt,true));
+      editor.append(button('恢复默认',()=>{prompt.value=defaultPrompt;note.textContent='默认内容已填入，保存后生效。';}),button('复制',async()=>{await host.navigator.clipboard.writeText(prompt.value);note.textContent='已复制。';}),button('保存提示词',savePrompt,true));
       tools.append(button('图片生成设置',()=>{close();imageGeneration.showSettings(()=>phoneUi.show());}));
       const plans=el('details','susu-prompt-plans'),planTitle=el('summary','','提示词方案');
       const planSelect=el('select'),planName=el('input'),planActions=actions(),planInfo=el('p','susu-config-status');
@@ -5476,7 +5472,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         const preferred=selected?'saved:'+selected:rules.promptPlan;
         planSelect.value=promptPlanId(prompt.value,preferred,entries);
         planName.value=planSelect.value.startsWith('saved:')?planSelect.value.slice(6):'';
-        const applied=promptPlanId(rules.partyPrompt || partyDefault,rules.promptPlan,entries);
+        const applied=promptPlanId(rules.partyPrompt || defaultPrompt,rules.promptPlan,entries);
         planTitle.textContent='提示词方案 · '+(applied.slice(applied.indexOf(':')+1) || '自定义内容');
         deletePlan.hidden=!planSelect.value.startsWith('saved:');
       }
@@ -5484,7 +5480,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         const custom=planSelect.value.startsWith('saved:');
         deletePlan.hidden=!custom;
         planName.value=custom?planSelect.value.slice(6):'';
-        planInfo.textContent=planSelect.value.startsWith('builtin:')?'点「应用」切换，或点「载入」修改后另存。':'';
+        const preset=builtins.find(item=>'builtin:'+item.name===planSelect.value);
+        planInfo.textContent=preset?preset.hint+'点「应用」切换，或点「载入」编辑。':'';
       };
       const selection=()=>{
         const preset=planSelect.value.startsWith('builtin:');
@@ -5493,7 +5490,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         return item;
       };
       function loadPlan(){
-        const item=selection(),saved=ruleSettings(scope).rules.partyPrompt || partyDefault;
+        const item=selection(),saved=ruleSettings(scope).rules.partyPrompt || defaultPrompt;
         if(prompt.value!==saved && prompt.value!==item.text && !host.confirm('替换尚未保存的编辑内容？'))return false;
         prompt.value=item.text;
         planInfo.textContent='已载入编辑框，保存提示词后生效。';
@@ -5531,7 +5528,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
         if(prompt.value.trim()!==promptDraft.base)note.textContent='已恢复未保存的提示词，保存或应用后生效。';
       }
       rememberDraft=()=>{
-        const base=rules.partyPrompt || partyDefault;
+        const base=rules.partyPrompt || defaultPrompt;
         draft={};
         if(prompt.value.trim()!==base || planSelect.value!==promptPlanId(base,rules.promptPlan) ||
             planName.value!==(planSelect.value.startsWith('saved:')?planSelect.value.slice(6):'')){
@@ -5997,7 +5994,8 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
     return {
       kind: 'phone',
       css: UI.shells.phone.css,
-      markup: fill(UI.shells.phone.open, [attribute(root, 'title')]).replace('class="ios-chat"',attribute(root,'syntax')==='legacy'?'class="ios-chat" data-susu-legacy':'class="ios-chat"') + rows + UI.shells.phone.close,
+      markup: fill(UI.shells.phone.open, [attribute(root, 'title')]).replace('class="ios-chat"','class="ios-chat"'+
+        (attribute(root,'syntax')==='legacy'?' data-susu-legacy':'')+(attribute(root,'data-tcb-group')?' data-tcb-group':'')) + rows + UI.shells.phone.close,
     };
   }
 
@@ -7436,7 +7434,7 @@ html.susu-stream-inner .ios-chat .ios-thread{padding:0!important;margin:0!import
       template.innerHTML = html;
       return template.content.firstElementChild;
     }
-    if (new RegExp('^'+legacyPattern,'i').test(html)) return parseLegacyChat(html,getPass());
+    if (groupStart.test(html) || new RegExp('^'+legacyPattern,'i').test(html)) return parseLegacyChat(html,getPass());
     return parseCompact(html, rootDocument);
   }
   function parseSource(sourceTemplate,getPass) {

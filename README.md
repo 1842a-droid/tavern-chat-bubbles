@@ -14,7 +14,7 @@ https://github.com/1842a-droid/tavern-chat-bubbles
 
 | 入口 | 用法 |
 |---|---|
-| 规则 → 输出格式 → 提示词方案 | 选择「普通聊天 · 私聊与群聊」或「跑团群聊」，点「应用」。开启临时注入，或点「写入世界书」。已关联世界书时点「更新世界书」。 |
+| 规则 → 输出格式 → 提示词方案 | 选择「普通群聊」「正文穿插聊天」「普通私聊」或「跑团群聊」，点「应用」。开启临时注入，或点「写入世界书」。已关联世界书时点「更新世界书」。 |
 | 角色 → 角色与头像 | 导入图片后拖动取景，双指或滑杆缩放，点「保存人物设置」。可为不同角色设置别名和头像框。 |
 | 角色 → 导入与方案 → 外观配置 | 为同一角色或群聊保存多套本机方案。先应用气泡和人物设置，再输入方案名并点「保存外观方案」。选择方案和应用范围后，点「应用外观方案」。 |
 | 气泡 → 主题馆 | 点预览区右下角的「长句」或「短句」切换示例。预览角色跟随下方的应用范围。 |
@@ -68,6 +68,25 @@ https://github.com/1842a-droid/tavern-chat-bubbles
 | 圆体与趣味 | [寒蝉全圆](https://fonts.zeoseven.com/items/3/)、[江城圆体](https://fonts.zeoseven.com/items/59/)、[仓耳舒圆体](https://fonts.zeoseven.com/items/481/)、[猫啃糖圆](https://fonts.zeoseven.com/items/383/)、[猫啃珠圆体](https://fonts.zeoseven.com/items/88/)、[猫啃忘形圆](https://fonts.zeoseven.com/items/519/)、[站酷快乐体](https://fonts.zeoseven.com/items/47/)、[缝合像素](https://fonts.zeoseven.com/items/570/)、[抖音美好体](https://fonts.zeoseven.com/items/84/)、[庞门正道粗书体](https://fonts.zeoseven.com/items/259/)、[荆南波波黑](https://fonts.zeoseven.com/items/298/) |
 
 ## 消息示例
+
+「普通群聊」是默认方案，只输出日常群消息。要在同一段正文里切换不同的群，选「正文穿插聊天」。已保存的提示词和世界书不会因升级被覆盖。
+
+```text
+手机响了两声。
+
+[group|周末去哪儿|6]
+[text|小满|明天几点集合？]
+[text|阿遥|七点，老地方]
+[/group]
+
+她刚设好闹钟，家里又发来一条消息。
+
+[group|一家人]
+[text|妈妈|早饭在冰箱里，记得热一下]
+[/group]
+```
+
+每个群聊单独显示标题，省略人数时只显示群名。没有群名的旧格式继续用「排版 → 群聊标题」中的设置。正文沿用「旁白气泡」开关，想保留原文排版可以关闭它。私聊可直接写消息。
 
 ```text
 [text|小满|我到楼下啦|18:05]
